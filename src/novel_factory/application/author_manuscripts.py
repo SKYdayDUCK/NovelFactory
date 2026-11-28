@@ -5,7 +5,7 @@ from novel_factory.application.narrative import NarrativeService
 from novel_factory.application.release import _payload
 from novel_factory.application.story_history import CHECK_EVIDENCE, EDITORIAL_EVIDENCE, MANUSCRIPT_EVIDENCE, TOPICS
 from novel_factory.contracts.registry import validate_contract
-from novel_factory.domain.canonical import fingerprint
+from novel_factory.domain.canonical import canonical_bytes, fingerprint
 from novel_factory.domain.reconciliation import span_for
 from novel_factory.domain.releasing import manifest_digest
 
@@ -16,6 +16,7 @@ MANUSCRIPT_EVIDENCE_KINDS = frozenset(MANUSCRIPT_EVIDENCE.values()) | CHECK_EVID
 TEXT_LIMIT = 8000
 SCENE_LIMIT = 50
 CHECK_LIMIT = 20
+ASSIGNMENT_PAGE_BYTES = 2 * 1024 * 1024
 
 
 def _fields(record, *names):
@@ -238,10 +239,26 @@ def _editorial_evidence(kernel, repo, event, kind, ref, offset, limit, view):
     wr = event["world_ref"]
     record = _payload(repo, kernel, ref, wr["work_id"], kind)
     if kind == "EXTERNAL_BOOK_COMPLETION_ASSIGNMENT":
-        require(offset is None and limit is None, "INVALID_ARGUMENT", "This evidence has no issue pages")
         edition = record["edition"]
         require(edition["world_ref"] == wr and fingerprint(edition) == record["edition_sha256"],
                 "VIEW_DENIED", "Completion assignment is outside the history scope")
+        if view == "assignment_manifest":
+            passages, commitments = edition["passages"], edition["commitments"]
+            split = len(passages)
+            total = split + len(commitments)
+            start, end, _ = _page(offset, limit, total, default=200, maximum=500)
+            size = 0
+            for index in range(start, end):
+                item = passages[index] if index < split else commitments[index - split]
+                size += len(canonical_bytes(item)) + 1
+                if size > ASSIGNMENT_PAGE_BYTES and index > start:
+                    end = index
+                    break
+            manifest = {"assignment_ref": ref, **record,
+                        "edition": {**edition, "passages": passages[start:min(end, split)],
+                                    "commitments": commitments[max(0, start - split):max(0, end - split)]}}
+            return {"manifest": manifest, "next_offset": end if end < total else None}
+        require(offset is None and limit is None, "INVALID_ARGUMENT", "Select the assignment manifest to page")
         return {**_fields(record, "assignment_id", "edition_sha256", "recorded_at"),
                 **_fields(edition, "continuity_ref", "retired_volumes", "reviewed_order_refs"),
                 "volumes": edition["volumes"], "scene_count": len(edition["passages"])}
@@ -289,8 +306,9 @@ def read_manuscript_evidence(kernel, repo, event, kind, *, scene_index=None, off
     topic, payload = event["topic"], event["payload"]
     ref = payload.get(TOPICS[topic][1])
     require(ref is not None, "VIEW_DENIED", "History evidence unavailable")
-    require(view is None or kind == "EXTERNAL_BOOK_COMPLETION_DECISION",
-            "INVALID_ARGUMENT", "This evidence has no original review attachment")
+    require(view is None or (kind, view) in {("EXTERNAL_BOOK_COMPLETION_DECISION", "original_review"),
+                                            ("EXTERNAL_BOOK_COMPLETION_ASSIGNMENT", "assignment_manifest")},
+            "INVALID_ARGUMENT", "The evidence does not support this view")
     if kind == "RELEASE_RECORD":
         content = _release(kernel, repo, payload, ref, scene_index, offset, limit)
     elif kind in {"NARRATIVE_DRAFT", "NARRATIVE_ACCEPTANCE"}:

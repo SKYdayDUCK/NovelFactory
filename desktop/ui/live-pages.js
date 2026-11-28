@@ -51,6 +51,11 @@ window.LivePages = (() => {
     STRUCTURE_PREVIEW_CONFLICT: "来源场景或批注已变化。请重新预览。",
     SCENE_HAS_DEPENDENCIES: "待合并场次仍被引用。请先处理依赖。",
     SCENE_PLACEMENT_CONFLICT: "新场次的位置已被占用。",
+    RELEASE_INCOMPLETE: "整书仍有未冻结或未选入的规划卷。",
+    CONTINUITY_CONFLICT: "所选定稿的卷序或退役记录与现行卷间审阅不一致。",
+    RELEASE_SELECTION_CONFLICT: "定稿或终审清单已有变化。请核对现行版本。",
+    READING_COVERAGE_INCOMPLETE: "审读报告须逐场提供阅读依据。",
+    INVALID_EVIDENCE: "审读报告所引的原文或来源与清单不符。",
   };
   const pendingEdits = new Map();
   const pendingNotes = new Map();
@@ -153,7 +158,7 @@ window.LivePages = (() => {
           panel("任务队列", row("任务 / 更新时间", "状态", "处理角色", "hd") + slot("tasks"), slot("queue-state", "")) +
           panel("最近生产记录", slot("history") + slot("evidence", "")),
           panel("任务详情", slot("task", "选择一个任务。")) + panel("调度摘要", slot("summary") +
-            slot("queue-intake", "") + resumePanel()) + planPanel() + backupPanel(),
+            slot("queue-intake", "") + resumePanel()) + completionPanel() + planPanel() + backupPanel(),
         );
     }
     return '<div data-live-page="' + name + '">' +
@@ -165,6 +170,200 @@ window.LivePages = (() => {
     return '<details class="in"><summary>恢复当前分支调度</summary><form data-live-resume>' +
       '<label>调度凭据<input name="token" type="password" minlength="16" maxlength="256" autocomplete="off" required></label>' +
       toolbar('<button class="primary" type="submit">确认恢复</button>') + '</form>' + slot("resume-result", "仅执行当前作品分支的调度恢复。") + '</details>';
+  }
+
+  const completionTopics = {
+    release: "release.frozen", continuity: "continuity.published", assignment: "story.external_completion.assigned",
+  };
+  const completionToken = '<label>正史审批凭据<input name="token" type="password" ' +
+    'minlength="16" maxlength="256" autocomplete="off" required></label>';
+
+  function completionPanel() {
+    if (!window.NovelHost?.current()) return "";
+    const picker = (kind, label) => `<label>${label}<select name="${kind}">
+      <option value="">请选择</option></select></label>`;
+    return panel("整书终审", `<details class="in"><summary>分派独立终审</summary>
+      <form data-live-completion-prepare>
+        <p>采用经审阅的整书卷序，或按阅读顺序选入全部定稿卷。</p>
+        ${picker("continuity", "经审阅的卷序")}
+        ${toolbar(click("读取卷序", "completion-load", "continuity"))}
+        ${picker("release", "冻结定稿卷")}
+        ${toolbar(click("读取定稿卷", "completion-load", "release") + click("加入卷序", "completion-add"))}
+        ${slot("completion-order", "")}
+        ${completionToken}${toolbar('<button type="submit">生成审读清单</button>')}
+      </form>
+      ${slot("completion-assignment", "")}</details>
+      <details class="in"><summary>导入独立评审原件</summary>
+        <form data-live-completion-decide>
+          ${picker("assignment", "审读清单")}
+          ${toolbar(click("读取已分派清单", "completion-load", "assignment") +
+            click("下载所选清单", "completion-export", "selected"))}
+          <label>独立评审者<input name="reviewer" maxlength="80" required></label>
+          <label>原始回复文件<input name="report" type="file" accept=".json,.txt,.md" required></label>
+          ${completionToken}${toolbar('<button type="submit">核验并登记终审</button>')}
+        </form>${slot("completion-receipt", "")}</details>`);
+  }
+
+  function completionChoices(context, kind) {
+    context.completion ??= { choices: {}, order: [], requests: {} };
+    return context.completion.choices[kind] ??= { entries: new Map(), cursor: null };
+  }
+
+  function addCompletionChoice(context, kind, entry, title) {
+    const state = completionChoices(context, kind);
+    const id = refId(entry.revision_ref);
+    if (state.entries.has(id)) return;
+    state.entries.set(id, { ...entry, title });
+    context.root.querySelector(`select[name="${kind}"]`).add(new Option(title, id));
+  }
+
+  async function loadCompletionChoices(context, kind, more = false) {
+    const state = completionChoices(context, kind);
+    const input = { section: "MANUSCRIPT", topic: completionTopics[kind], limit: 24 };
+    if (kind === "release") input.scope = "CANON_LINEAGE";
+    if (more && state.cursor) input.cursor = state.cursor;
+    const { entries, next_cursor } = await ask("world.history", input);
+    if (!active(context)) return;
+    for (const entry of entries) {
+      if (!entry.can_read_evidence) continue;
+      const count = kind === "continuity" && entry.volume_count ? ` · ${entry.volume_count} 卷` : "";
+      addCompletionChoice(context, kind, entry, `${moment(entry.created_at)}${count} · ${short(refId(entry.revision_ref))}`);
+    }
+    state.cursor = next_cursor;
+    const button = context.root.querySelector(`[data-live-action="completion-load"][data-live-key="${kind}"]`);
+    if (button) {
+      button.dataset.next = next_cursor ? "yes" : "";
+      button.textContent = next_cursor ? "读取下一页" : "刷新列表";
+    }
+    if (!state.entries.size) feedback(context, "没有可查阅的匹配记录。");
+  }
+
+  function drawCompletionOrder(context) {
+    const releases = completionChoices(context, "release").entries;
+    const order = context.completion.order;
+    content(context, "completion-order", order.length ? '<ol class="in">' + order.map((id, index) =>
+      `<li>${html(releases.get(id).title)} ${index > 0 ? click("上移", "completion-up", id, "link") : ""}
+        ${index + 1 < order.length ? click("下移", "completion-down", id, "link") : ""}
+        ${click("移除", "completion-remove", id, "link")}</li>`).join("") + "</ol>" : "");
+  }
+
+  function changeCompletionOrder(context, action, id) {
+    const form = context.root.querySelector("[data-live-completion-prepare]");
+    const releases = completionChoices(context, "release").entries;
+    const order = context.completion.order;
+    if (action === "completion-add") {
+      id = form.elements.release.value;
+      if (!releases.has(id) || order.includes(id)) return;
+      if (order.length === 100) throw Error("每次终审最多选择 100 卷。");
+      form.elements.continuity.value = "";
+      order.push(id);
+    } else {
+      const index = order.indexOf(id);
+      const next = index + (action === "completion-up" ? -1 : 1);
+      if (index < 0) return;
+      if (action === "completion-remove") order.splice(index, 1);
+      else if (next >= 0 && next < order.length) [order[index], order[next]] = [order[next], order[index]];
+    }
+    drawCompletionOrder(context);
+  }
+
+  async function completionRequest(context, operation, input, token, report) {
+    const digest = async (value) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", value)),
+      (byte) => byte.toString(16).padStart(2, "0")).join("");
+    const reportHash = report ? await digest(report) : null;
+    const { world_ref, ...selection } = input;
+    const signature = await digest(new TextEncoder().encode(JSON.stringify([selection, reportHash])));
+    const { requests } = context.completion;
+    const store = `nf.completion.${operation}.${world_ref.work_id}.${world_ref.branch_id}`;
+    let saved = requests[operation];
+    try { saved ||= JSON.parse(localStorage.getItem(store)); } catch { /* session fallback */ }
+    const pending = saved?.signature === signature ? saved : { signature, world_ref, key: crypto.randomUUID() };
+    requests[operation] = pending;
+    try { localStorage.setItem(store, JSON.stringify(pending)); } catch { /* session fallback */ }
+    const clear = () => {
+      delete requests[operation];
+      try { localStorage.removeItem(store); } catch { /* session fallback */ }
+    };
+    const payload = { ...selection, world_ref: pending.world_ref, token, idempotency_key: pending.key };
+    if (report) {
+      const chunks = [];
+      for (let offset = 0; offset < report.length; offset += 24576) {
+        chunks.push(btoa(String.fromCharCode(...report.subarray(offset, offset + 24576))));
+      }
+      payload.report_base64 = chunks.join("");
+    }
+    if (!active(context)) return;
+    try {
+      const result = await ask(operation, payload);
+      clear();
+      return result;
+    } catch (error) {
+      if (["HEAD_CONFLICT", "CONTINUITY_CONFLICT", "RELEASE_SELECTION_CONFLICT", "RELEASE_INCOMPLETE"].includes(error.code)) clear();
+      throw error;
+    }
+  }
+
+  async function prepareCompletion(context, form, token) {
+    const { world_ref } = await ask("world.read", {});
+    const selected = completionChoices(context, "continuity").entries.get(form.elements.continuity.value);
+    const releases = completionChoices(context, "release").entries;
+    const input = { world_ref, release_refs: context.completion.order.map((id) => releases.get(id).revision_ref), summary_only: true };
+    if (selected) {
+      const evidence = await ask("world.evidence", { event_id: selected.event_id });
+      input.continuity_ref = selected.revision_ref;
+      input.release_refs = evidence.content.release_refs;
+    }
+    if (!input.release_refs.length) throw Error("请选择经审阅的卷序，或加入冻结定稿卷。");
+    const assignment = await completionRequest(context, "production.completionPrepare", input, token);
+    if (!active(context) || !assignment) return;
+    context.completion.assignment = assignment;
+    addCompletionChoice(context, "assignment", { revision_ref: assignment.assignment_ref,
+      world_ref: assignment.world_ref, event_id: assignment.event_id },
+      `${moment(assignment.recorded_at)} · ${short(assignment.assignment_id)}`);
+    context.root.querySelector('select[name="assignment"]').value = refId(assignment.assignment_ref);
+    content(context, "completion-assignment", detailRows([["定稿卷数", assignment.volume_count],
+      ["审读章场数", assignment.scene_count], ["整书校验值", assignment.edition_sha256]]) +
+      toolbar(click("下载审读清单", "completion-export", "", "primary")));
+    feedback(context, "终审清单已登记，可以交给独立评审者。");
+  }
+
+  async function decideCompletion(context, form, token) {
+    const { assignment, reviewer, report } = form.elements;
+    const entry = completionChoices(context, "assignment").entries.get(assignment.value);
+    if (!entry) throw Error("请先选择历史或刚生成的审读清单。");
+    const file = report.files[0];
+    if (!file?.size || file.size > 16 * 1024 * 1024) throw Error("请选择不超过 16 MiB 的原始评审回复。");
+    const input = { world_ref: entry.world_ref, assignment_ref: entry.revision_ref, reviewer: reviewer.value.trim() };
+    const receipt = await completionRequest(context, "production.completionDecide", input, token,
+      new Uint8Array(await file.arrayBuffer()));
+    if (!active(context) || !receipt) return;
+    report.value = "";
+    content(context, "completion-receipt", detailRows([["裁决版本", refId(receipt.decision_ref)],
+      ["审读证据", refId(receipt.review_ref)], ["整书校验值", receipt.edition_sha256]]));
+    feedback(context, "原始审读和终审裁决已登记。");
+    await readHistory(context);
+  }
+
+  async function exportCompletion(context, selected) {
+    const id = selected ? context.root.querySelector('select[name="assignment"]').value :
+      refId(context.completion?.assignment?.assignment_ref);
+    const entry = completionChoices(context, "assignment").entries.get(id);
+    if (!entry?.event_id) throw Error("请先读取并选择一份审读清单。");
+    const input = { event_id: entry.event_id, view: "assignment_manifest", limit: 500 };
+    let manifest;
+    do {
+      const { content: { manifest: page, next_offset } } = await ask("world.evidence", input);
+      if (!active(context)) return;
+      if (!manifest) manifest = page;
+      else {
+        manifest.edition.passages.push(...page.edition.passages);
+        manifest.edition.commitments.push(...page.edition.commitments);
+      }
+      input.offset = next_offset;
+      if (next_offset !== null) feedback(context, `已读取 ${next_offset} 项审读依据。`);
+    } while (input.offset !== null);
+    download(asText(manifest), `NF-终审-${manifest.assignment_id}.json`, "application/json");
+    feedback(context, "已发起下载审读清单。");
   }
 
   const backupOperations = { CREATE: "在线备份", VERIFY: "备份校验", RESTORE: "隔离恢复",
@@ -1029,14 +1228,8 @@ window.LivePages = (() => {
     await listPublications(context);
   }
 
-  async function exportPublication(context) {
-    const { entry, historical } = context.publication;
-    const format = context.root.querySelector("[data-publication-format]").value;
-    const { text, filename, sha256 } = await ask("world.publicationExport", {
-      entry_id: entry.entry_id, revision_ref: entry.revision_ref, format,
-    });
-    if (!active(context)) return;
-    const href = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+  function download(text, filename, type = "text/plain;charset=utf-8") {
+    const href = URL.createObjectURL(new Blob([text], { type }));
     const anchor = document.createElement("a");
     anchor.href = href;
     anchor.download = filename;
@@ -1044,6 +1237,16 @@ window.LivePages = (() => {
     anchor.click();
     anchor.remove();
     setTimeout(() => URL.revokeObjectURL(href), 2000);
+  }
+
+  async function exportPublication(context) {
+    const { entry, historical } = context.publication;
+    const format = context.root.querySelector("[data-publication-format]").value;
+    const { text, filename, sha256 } = await ask("world.publicationExport", {
+      entry_id: entry.entry_id, revision_ref: entry.revision_ref, format,
+    });
+    if (!active(context)) return;
+    download(text, filename);
     if (historical || entry.status !== "SCHEDULED" || !window.NovelHost.current().can_submit) return;
     context.publication.exported = { format, export_sha256: sha256 };
     content(context, "publication-receipt", `<form data-live-publication-receipt>
@@ -2085,6 +2288,13 @@ window.LivePages = (() => {
     const { scene, historyPage, scenePage, evidence } = context;
     switch (action) {
       case "refresh": return initial(context);
+      case "completion-load": {
+        const button = context.root.querySelector(`[data-live-action="completion-load"][data-live-key="${key}"]`);
+        return loadCompletionChoices(context, key, button.dataset.next === "yes");
+      }
+      case "completion-add": case "completion-up": case "completion-down": case "completion-remove":
+        return changeCompletionOrder(context, action, key);
+      case "completion-export": return exportCompletion(context, key === "selected");
       case "world-compare": return compareWorld(context);
       case "world-rebase":
         worldEdit.base = context.world;
@@ -2285,6 +2495,18 @@ window.LivePages = (() => {
       worldInputs(context, form);
     });
     root.addEventListener("submit", (event) => {
+      if (event.target.matches("[data-live-completion-prepare], [data-live-completion-decide]")) {
+        event.preventDefault();
+        const form = event.target;
+        const action = form.matches("[data-live-completion-prepare]") ? prepareCompletion : decideCompletion;
+        void busy(context, async () => {
+          const token = form.elements.token.value;
+          form.elements.token.value = "";
+          form.inert = true;
+          try { await action(context, form, token); }
+          finally { form.inert = false; }
+        });
+      }
       if (event.target.matches("[data-live-bookmark]")) {
         event.preventDefault();
         void busy(context, () => saveBookmark(context, event.target));

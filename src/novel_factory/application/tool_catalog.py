@@ -3,6 +3,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 
 from novel_factory.domain.creative_review import RUBRICS
 
+from .external_story_completion import MAX_REPORT_BASE64_CHARS
 from .prompt_schema import inline_schema as _inline_schema
 from .story_history import TOPICS as _HISTORY_TOPICS
 
@@ -175,6 +176,14 @@ _TOOLS = {
                       idempotency_key=_KEY)),
     "nf_project_branch_archive": ("Archive or reopen the bound candidate branch and retain its complete manuscript history.",
         object_schema(archived={"type": "boolean"}, expected_version=_EPOCH, idempotency_key=_KEY)),
+    "nf_project_completion_prepare": ("Assign independent whole-book review of the current canonical edition in reading order.",
+        object_schema(optional=("continuity_ref", "summary_only"), world_ref=_WORLD, continuity_ref=_ARTIFACT,
+                      release_refs={"type": "array", "minItems": 1, "maxItems": 100, "items": _ARTIFACT},
+                      summary_only={"type": "boolean"}, idempotency_key=_KEY)),
+    "nf_project_completion_decide": ("Record the exact original independent review as Base64-encoded UTF-8 bytes.",
+        object_schema(world_ref=_WORLD, assignment_ref=_ARTIFACT,
+                      report_base64={"type": "string", "minLength": 4, "maxLength": MAX_REPORT_BASE64_CHARS},
+                      reviewer={"type": "string", "minLength": 1, "maxLength": 80}, idempotency_key=_KEY)),
     "nf_project_plan_adopt": ("Approve one exact plan with its expected branch selection.",
         object_schema(optional=("rolling_review_ref", "preserve_independent", "independence_review_ref"),
                       world_ref=_WORLD, plan_ref=_ARTIFACT, expected_plan_ref={"anyOf": [_ARTIFACT, {"type": "null"}]},
@@ -241,7 +250,7 @@ _TOOLS["nf_world_draft_history"] = ("Page committed writing events for the bound
                   section={"const": "MANUSCRIPT"}, topic={"enum": list(_HISTORY_TOPICS)}))
 _TOOLS["nf_world_draft_evidence"] = ("Read exact planning, manuscript, review or release evidence from a history event.",
     object_schema(optional=("scene_index", "offset", "limit", "view", "scope"), event_id=_UUID, scope=_history_scope,
-                  view={"enum": ["original_review", "source_draft"]},
+                  view={"enum": ["original_review", "source_draft", "assignment_manifest"]},
                   scene_index={"type": "integer", "minimum": 0, "maximum": 9007199254740991},
                   offset={"type": "integer", "minimum": 0, "maximum": 9007199254740991},
                   limit={"type": "integer", "minimum": 1, "maximum": 8000}))

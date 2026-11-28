@@ -27,6 +27,8 @@ _METHODS = {
     "nf_project_task_priority": "change_task_priority",
     "nf_project_branch_fork": "create_project_fork",
     "nf_project_branch_archive": "archive_project_branch",
+    "nf_project_completion_prepare": "prepare_project_completion",
+    "nf_project_completion_decide": "decide_project_completion",
 }
 
 
@@ -56,7 +58,7 @@ def _dispatch(runtime, name, arguments):
 def _evidence_id(name, result):
     if isinstance(result, dict):
         for key in ("artifact_ref", "revision_ref", "change_point_ref", "window_ref", "review_ref",
-                    "candidate_ref", "report_ref", "plan_ref"):
+                    "candidate_ref", "report_ref", "plan_ref", "assignment_ref", "decision_ref"):
             ref = result.get(key)
             if isinstance(ref, dict) and ref.get("artifact_revision_id"):
                 return ref["artifact_revision_id"]

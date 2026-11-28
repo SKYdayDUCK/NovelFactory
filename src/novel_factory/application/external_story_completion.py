@@ -1,7 +1,6 @@
 """Record an external editorial decision over a work's current frozen edition."""
 
 from hashlib import sha256
-import re
 from uuid import uuid4
 
 from sqlalchemy import select
@@ -27,6 +26,7 @@ STDOUT = "EXTERNAL_BOOK_COMPLETION_STDOUT"
 ASSIGN_TOPIC = "story.external_completion.assigned"
 DECIDE_TOPIC = "story.external_completion.decided"
 MAX_REPORT_BYTES = 16 * 1024 * 1024
+MAX_REPORT_BASE64_CHARS = ((MAX_REPORT_BYTES + 2) // 3) * 4
 
 
 def _key(world):
@@ -212,23 +212,22 @@ def prepare(kernel, principal, world, release_refs, idempotency_key, *, continui
         assignment = {"assignment_id": str(uuid4()), "edition": edition, "edition_sha256": fingerprint(edition),
                       "prior_decision_ref": _selected(repo, work, _key(world)), "recorded_at": repo.now().isoformat()}
         ref = _artifact(kernel, repo, work, principal, ASSIGNMENT, assignment)
-        result = {"assignment_ref": ref, **assignment}
-        kernel._receipt(repo, principal, world, "EXTERNAL_COMPLETION_PREPARE", idempotency_key, request, result)
         scope = {"historical_sources": edition["historical_sources"]} if edition.get("historical_sources") else {}
-        repo.outbox(ASSIGN_TOPIC, "artifact", ref["artifact_revision_id"],
-                    {"world_ref": world, "assignment_ref": ref, **scope},
-                    "external-completion-assignment:" + ref["artifact_revision_id"])
+        event_id = repo.outbox(ASSIGN_TOPIC, "artifact", ref["artifact_revision_id"],
+                               {"world_ref": world, "assignment_ref": ref, **scope},
+                               "external-completion-assignment:" + ref["artifact_revision_id"])
+        result = {"assignment_ref": ref, "event_id": event_id, **assignment}
+        kernel._receipt(repo, principal, world, "EXTERNAL_COMPLETION_PREPARE", idempotency_key, request, result)
         return result
 
 
 def _review_from_stdout(stdout):
-    require(isinstance(stdout, bytes) and 0 < len(stdout) <= MAX_REPORT_BYTES, "INVALID_ARGUMENT", "Invalid external review size")
     try:
-        original = stdout.decode("utf-8-sig")
-        response = original.strip()
-        fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", response, re.S)
-        value = strict_json_loads(fenced.group(1) if fenced else response)
-    except (UnicodeError, ValueError):
+        response = stdout.decode("utf-8-sig").strip()
+        if response.startswith("```") and response.endswith("```"):
+            response = response[3:-3].removeprefix("json").strip()
+        value = strict_json_loads(response)
+    except (ValueError, RecursionError):
         raise DomainError("INVALID_ARGUMENT", "External review needs a JSON response") from None
     require(isinstance(value, dict) and set(value) == {"assignment_id", "edition_sha256", "advice", "readings"}
             and isinstance(value["readings"], list), "INVALID_ARGUMENT", "Incomplete external review response")
@@ -261,7 +260,7 @@ def decide(kernel, principal, world, assignment_ref, stdout, reviewer, idempoten
     ReleaseService._key(idempotency_key)
     require(isinstance(reviewer, str) and reviewer.isprintable() and 1 <= len(reviewer.strip()) <= 80,
             "INVALID_ARGUMENT", "Provide the external reviewer label")
-    report = _review_from_stdout(stdout)
+    require(isinstance(stdout, bytes) and 0 < len(stdout) <= MAX_REPORT_BYTES, "INVALID_ARGUMENT", "Invalid external review size")
     review_hash = sha256(stdout).hexdigest()
     request = {"world_ref": world, "assignment_ref": assignment_ref, "report_sha256": review_hash,
                "reviewer": reviewer.strip()}
@@ -273,6 +272,7 @@ def decide(kernel, principal, world, assignment_ref, stdout, reviewer, idempoten
             _authorize_saved_edition(kernel, repo, principal, work, assignment_ref)
             return old
         _require_head(kernel, repo, world)
+        report = _review_from_stdout(stdout)
         assignment = _payload(repo, kernel, assignment_ref, work, ASSIGNMENT)
         edition = assignment["edition"]
         releases = [item["release_ref"] for item in edition["volumes"]]

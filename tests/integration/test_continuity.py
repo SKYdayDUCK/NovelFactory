@@ -1,4 +1,6 @@
 """P4-01 real release/approval/Retcon integration; prose is TEST_FIXTURE only."""
+import asyncio
+from base64 import b64encode
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 import json
@@ -8,15 +10,17 @@ import pytest
 from editorial_helpers import approve_binding, binding_for
 from fastapi.testclient import TestClient
 from test_history_repair import _reviewed_gift_repair
+from test_p5_mcp import config as mcp_config, exercise as mcp_session
 from test_release import accept_draft, release_request, setup_batch, write_scene
 
 from novel_factory.application.continuity import ContinuityService
 from novel_factory.application.bound_tools import invoke_bound_tool
 from novel_factory.application.external_story_completion import decide, prepare
 from novel_factory.application.library import LibraryBinding, LibraryWork
-from novel_factory.application.mcp_runtime import AuthorDeskBinding, McpRuntime
+from novel_factory.application.mcp_runtime import AuthorDeskBinding, McpRuntime, ProjectBinding
 from novel_factory.application.release import ReleaseService
 from novel_factory.application.world_drafts import FULL_STORY, WorldDraftService
+from novel_factory.domain.canonical import fingerprint
 from novel_factory.domain.editorial import text_span
 from novel_factory.domain.errors import DomainError
 from novel_factory.fixtures import point, run_command
@@ -117,6 +121,89 @@ def completion_report(kernel, assignment):
         ],
     }
     return json.dumps(report, ensure_ascii=False).encode("utf-8")
+
+
+def test_completion_http_and_mcp_share_exact_receipts_and_original_bytes(kernel_env, monkeypatch, tmp_path):
+    k = kernel_env["kernel"]
+    f, frozen, _ = volume(k)
+    world = f["world_ref"]
+    work, branch = world["work_id"], world["branch_id"]
+    control = k.issue_grant(f["principal"], work, role_id="control_operator", branch_ids=[branch],
+        capabilities=["ADMIN", "READ", "APPROVE", "PLAN_READ"], planes=["PLAN", "WORLD", "BELIEF"], max_story_time=FULL_STORY)
+    editor = k.issue_grant(f["principal"], work, role_id="human_editor", branch_ids=[branch],
+        capabilities=["READ", "APPROVE", "PLAN_READ"], planes=["PLAN", "WORLD", "BELIEF"], max_story_time=FULL_STORY)
+    binding = ProjectBinding(work, branch)
+    runtime = McpRuntime(k, control["principal"], binding)
+    editor_runtime = McpRuntime(k, editor["principal"], binding)
+    assert "nf_project_completion_prepare" not in editor_runtime.available_tools()
+    assert {"nf_project_completion_prepare", "nf_project_completion_decide"} <= set(runtime.available_tools())
+    base = f"/api/v1/works/{work}/branches/{branch}"
+    headers = {"Authorization": "Bearer " + control["token"]}
+    editor_headers = {"Authorization": "Bearer " + editor["token"]}
+    prepare_args = {"world_ref": world, "release_refs": [frozen["release_ref"]], "idempotency_key": uid()}
+    with TestClient(create_app(k)) as api:
+        assert api.post(base + "/production/completion_prepare", json=prepare_args, headers=editor_headers).status_code == 403
+        other_scope = {**prepare_args, "world_ref": {**world, "branch_id": uid()}}
+        assert api.post(base + "/production/completion_prepare", json=other_scope, headers=headers).status_code == 403
+        with pytest.raises(DomainError) as outside:
+            invoke_bound_tool(runtime, "nf_project_completion_prepare", other_scope)
+        assert outside.value.code == "VIEW_DENIED"
+        assigned = api.post(base + "/production/completion_prepare", json=prepare_args, headers=headers)
+        assert assigned.status_code == 200, assigned.json()
+        assignment = assigned.json()
+        assert invoke_bound_tool(runtime, "nf_project_completion_prepare", prepare_args) == assignment
+        summary = api.post(base + "/production/completion_prepare", json={**prepare_args, "summary_only": True}, headers=headers)
+        assert summary.status_code == 200
+        assert summary.json()["assignment_ref"] == assignment["assignment_ref"] and summary.json()["scene_count"] == 2
+
+        monkeypatch.setattr("novel_factory.application.author_manuscripts.ASSIGNMENT_PAGE_BYTES", 1000)
+        evidence_args = {"event_id": assignment["event_id"], "view": "assignment_manifest"}
+        desk_runtime = McpRuntime(k, editor["principal"], AuthorDeskBinding(work, branch))
+        first = api.post(base + "/world-draft/evidence", json=evidence_args, headers=editor_headers).json()
+        assert first == invoke_bound_tool(desk_runtime, "nf_world_draft_evidence", evidence_args)
+        assert first["content"]["next_offset"] == 1
+        edition = deepcopy(first["content"]["manifest"]["edition"])
+        offset = first["content"]["next_offset"]
+        while offset is not None:
+            page = api.post(base + "/world-draft/evidence", json={**evidence_args, "offset": offset}, headers=editor_headers).json()["content"]
+            for key in ("passages", "commitments"):
+                edition[key].extend(page["manifest"]["edition"][key])
+            offset = page["next_offset"]
+        assert edition == assignment["edition"] and fingerprint(edition) == assignment["edition_sha256"]
+
+        raw = b"\xef\xbb\xbf```json\r\n" + completion_report(k, assignment) + b"\r\n```\r\n" + b" " * 280000
+        decide_args = {"world_ref": world, "assignment_ref": assignment["assignment_ref"], "reviewer": "独立评审测试",
+                       "report_base64": b64encode(raw).decode("ascii"), "idempotency_key": uid()}
+        broken = {**decide_args, "report_base64": "????"}
+        response = api.post(base + "/production/completion_decide", json=broken, headers=headers)
+        assert response.status_code == 422
+        with pytest.raises(DomainError) as invalid:
+            invoke_bound_tool(runtime, "nf_project_completion_decide", broken)
+        assert invalid.value.code == "INVALID_ARGUMENT"
+        unfenced = b64encode(b"```json " + b" " * 300000 + b"{").decode("ascii")
+        assert api.post(base + "/production/completion_decide", json={**decide_args, "report_base64": unfenced},
+                        headers=headers).status_code == 422
+        assert api.post(base + "/production/completion_decide", json=decide_args, headers=editor_headers).status_code == 403
+        async def apply_report(session):
+            names = {tool.name for tool in (await session.list_tools()).tools}
+            assert {"nf_project_completion_prepare", "nf_project_completion_decide"} <= names
+            replay = await session.call_tool("nf_project_completion_prepare", prepare_args)
+            assert not replay.isError and replay.structuredContent == assignment
+            result = await session.call_tool("nf_project_completion_decide", decide_args)
+            assert not result.isError
+            return result.structuredContent
+
+        params = mcp_config(tmp_path / "project.json", kernel_env, control["token"], {"work_id": work, "branch_id": branch})
+        decision = asyncio.run(mcp_session(params, apply_report))
+        assert api.post(base + "/production/completion_decide", json=decide_args, headers=headers).json() == decision
+
+        desk = WorldDraftService(k, editor["principal"], work, branch)
+        assigned_event, = desk.history(topic="story.external_completion.assigned")["entries"]
+        decided_event, = desk.history(topic="story.external_completion.decided")["entries"]
+        assert assigned_event["revision_ref"] == assignment["assignment_ref"]
+        assert decided_event["revision_ref"] == decision["decision_ref"]
+        proof = desk.evidence(event_id=decided_event["event_id"])["content"]
+        assert k.objects.read(proof["stdout_sha256"]) == raw
 
 
 def test_retired_frozen_text_remains_evidence_for_the_unchanged_entry(kernel_env, monkeypatch):

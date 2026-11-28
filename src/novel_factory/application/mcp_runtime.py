@@ -1,4 +1,5 @@
 """Application boundary for a server-provisioned stdio binding."""
+from base64 import b64decode
 from dataclasses import dataclass
 
 from novel_factory.application.dynamic_runtime import (
@@ -16,6 +17,7 @@ from novel_factory.application.tool_catalog import (
 )
 from novel_factory.application.workspace_backup import WorkspaceBackupBinding, WorkspaceBackupDesk
 from novel_factory.domain.canonical import fingerprint
+from novel_factory.domain.errors import DomainError
 from novel_factory.domain.temporal import point_key
 from novel_factory.infrastructure.database import tables
 from novel_factory.infrastructure.repository import KernelRepository
@@ -118,6 +120,12 @@ class McpRuntime:
                         names.extend(allowed)
                 if row and {"ADMIN", "BRANCH"} <= set(row["capabilities"]):
                     names.append("nf_project_branch_fork")
+                if (row and row["role_id"] == "control_operator" and row["actor_id"] is None
+                        and {"ADMIN", "APPROVE", "PLAN_READ"} <= set(row["capabilities"])
+                        and {"PLAN", "WORLD"} <= set(row["planes"])):
+                    work = repo.one("works", {"work_id": self.binding.work_id})
+                    if work and work["canon_branch_id"] == self.binding.branch_id:
+                        names.extend(("nf_project_completion_prepare", "nf_project_completion_decide"))
                 if names:
                     return names
                 self._project_auth(repo.conn)
@@ -425,6 +433,35 @@ class McpRuntime:
                 and (world_ref["work_id"], world_ref["branch_id"]) == (self.binding.work_id, self.binding.branch_id),
                 "VIEW_DENIED", "Plan adoption is outside the configured project branch")
         return PlanningService(self.kernel).adopt_plan(self.principal, world_ref, **args)
+
+    def _completion_scope(self, world_ref):
+        b = self.binding
+        require(isinstance(b, ProjectBinding)
+                and (world_ref["work_id"], world_ref["branch_id"]) == (b.work_id, b.branch_id),
+                "VIEW_DENIED", "Completion is outside the configured project branch")
+
+    def prepare_project_completion(self, world_ref, release_refs, idempotency_key, continuity_ref=None, summary_only=False):
+        from .external_story_completion import prepare
+
+        self._completion_scope(world_ref)
+        result = prepare(self.kernel, self.principal, world_ref, release_refs, idempotency_key,
+                         continuity_ref=continuity_ref)
+        if not summary_only:
+            return result
+        edition = result["edition"]
+        return {**{key: result.get(key) for key in ("assignment_ref", "event_id", "assignment_id", "edition_sha256", "recorded_at")},
+                "world_ref": edition["world_ref"], "volume_count": len(edition["volumes"]),
+                "scene_count": len(edition["passages"])}
+
+    def decide_project_completion(self, world_ref, assignment_ref, report_base64, reviewer, idempotency_key):
+        from .external_story_completion import decide
+
+        self._completion_scope(world_ref)
+        try:
+            stdout = b64decode(report_base64, validate=True)
+        except ValueError:
+            raise DomainError("INVALID_ARGUMENT", "Review attachment must be valid Base64") from None
+        return decide(self.kernel, self.principal, world_ref, assignment_ref, stdout, reviewer, idempotency_key)
 
     def _task(self, repo, capability="READ"):
         task, grant, context, _ = self._bound_state(repo, capability)

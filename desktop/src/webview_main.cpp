@@ -349,7 +349,11 @@ private:
         }
         auto payload = std::move(message["arguments"]);
         const bool importSource = operation == "world.importPreview" || operation == "world.importStage";
-        const std::size_t requestLimit = importSource ? 3 * 1024 * 1024 : 262144;
+        std::size_t requestLimit = importSource ? 3 * 1024 * 1024 : 262144;
+        if (operation == "production.completionDecide") {
+            constexpr std::size_t maxReviewBytes = 16 * 1024 * 1024;
+            requestLimit = ((maxReviewBytes + 2) / 3) * 4 + 8192;
+        }
         if (payload.dump().size() > requestLimit) {
             reply(id, nullptr, L"请求内容超过工作台上限。");
             return S_OK;
@@ -378,6 +382,8 @@ private:
             {"production.taskPriority", L"/production/task_priority"},
             {"production.branchFork", L"/production/branch_fork"},
             {"production.branchArchive", L"/production/branch_archive"},
+            {"production.completionPrepare", L"/production/completion_prepare"},
+            {"production.completionDecide", L"/production/completion_decide"},
             {"backup.list", L"/api/v1/workspace-backup/list"},
             {"backup.start", L"/api/v1/workspace-backup/start"},
             {"backup.read", L"/api/v1/workspace-backup/read"},

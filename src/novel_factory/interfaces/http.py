@@ -25,12 +25,14 @@ from starlette.exceptions import HTTPException
 from starlette.responses import HTMLResponse, JSONResponse, Response
 from sqlalchemy.exc import SQLAlchemyError, TimeoutError as PoolTimeout
 
+from novel_factory.application.external_story_completion import MAX_REPORT_BASE64_CHARS
 from novel_factory.contracts.registry import plain, validate_contract
 from novel_factory.domain.errors import DomainError
 from .admission import AdmissionController, ConnectionBudget, TokenBucketLimiter
 
 log = logging.getLogger("novel_factory.http")
 MANUSCRIPT_REQUEST_BYTES = 3 * 1024 * 1024
+COMPLETION_REQUEST_BYTES = MAX_REPORT_BASE64_CHARS + 8192
 
 
 @dataclass(frozen=True)
@@ -96,6 +98,9 @@ class RequestBoundaryMiddleware:
         started = time.monotonic()
         status_code = 500
         token_key = hashlib.sha256(headers.get(b"authorization", b"anonymous")).hexdigest()
+        path = scope["path"].removesuffix("/")
+        work_post = scope["method"] == "POST" and path.startswith("/api/v1/works/")
+        completion_upload = work_post and path.endswith("/production/completion_decide")
 
         async def tracked_send(message):
             nonlocal status_code
@@ -107,14 +112,14 @@ class RequestBoundaryMiddleware:
             await send(message)
 
         try:
-            async with self.ingress.slot(token_key):
+            async with self.ingress.slot(token_key, "completion_upload" if completion_upload else "default"):
                 origin = headers.get(b"origin")
                 if origin is not None and origin.decode("latin-1") not in self.settings.allowed_origins:
                     raise DomainError("ORIGIN_DENIED", "Origin is not permitted")
-                path = scope["path"]
                 limit = self.settings.max_body_bytes
-                if (scope["method"] == "POST" and path.startswith("/api/v1/works/")
-                        and path.removesuffix("/").endswith(("/world-draft/import_preview", "/world-draft/import_stage"))):
+                if completion_upload:
+                    limit = max(limit, COMPLETION_REQUEST_BYTES)
+                elif work_post and path.endswith(("/world-draft/import_preview", "/world-draft/import_stage")):
                     limit = max(limit, MANUSCRIPT_REQUEST_BYTES)
                 declared = headers.get(b"content-length")
                 if declared:
@@ -236,7 +241,8 @@ def create_app(kernel, *, query_service=None, settings: HttpSettings | None = No
                                           timeout=settings.queue_timeout_seconds)
     ingress = AdmissionController(settings.max_inflight_requests,
                                   per_principal=settings.max_inflight_requests,
-                                  max_waiters=0, timeout=settings.queue_timeout_seconds)
+                                  max_waiters=0, timeout=settings.queue_timeout_seconds,
+                                  class_limits={"completion_upload": min(2, settings.max_inflight_requests)})
     rate_limiter = TokenBucketLimiter(settings.rate_per_second, settings.rate_burst)
     app = FastAPI(title="Novel Factory P0/P1 kernel", version="2.0.1",
                   docs_url=None, redoc_url=None, openapi_url=None)
@@ -395,7 +401,8 @@ def create_app(kernel, *, query_service=None, settings: HttpSettings | None = No
 
         commands = {"task_cancel": "cancel_project_task", "plan_adopt": "adopt_project_plan",
                     "queue_intake": "change_queue_intake", "task_priority": "change_task_priority",
-                    "branch_fork": "create_project_fork", "branch_archive": "archive_project_branch"}
+                    "branch_fork": "create_project_fork", "branch_archive": "archive_project_branch",
+                    "completion_prepare": "prepare_project_completion", "completion_decide": "decide_project_completion"}
         if action not in {"status", "resume", *commands}:
             raise DomainError("NOT_FOUND", "Unknown production operation")
         args = await _json_body(request)
@@ -405,7 +412,8 @@ def create_app(kernel, *, query_service=None, settings: HttpSettings | None = No
 
             if not _VALIDATORS["nf_project_" + action].is_valid(args):
                 raise DomainError("INVALID_ARGUMENT", "Invalid production command")
-            return await execute(request, "write" if action in {"plan_adopt", "branch_fork"} else "task",
+            write = action in {"plan_adopt", "branch_fork", "completion_prepare", "completion_decide"}
+            return await execute(request, "write" if write else "task",
                                  lambda principal: getattr(McpRuntime(kernel, principal, binding), commands[action])(**args))
         if args != {}:
             raise DomainError("INVALID_ARGUMENT", "Production control uses the configured branch scope")
