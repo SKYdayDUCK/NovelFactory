@@ -19,22 +19,37 @@ class AuthorBranchScenes:
         with self.kernel.db.uow(write=False, repeatable_read=True) as repo:
             self.library.authorize(repo)
             _, here, _ = self.library._desk(repo, work_id, branch_id)
+            canonical = repo.one("works", {"work_id": work_id})["canon_branch_id"]
             allowed = [row["branch_id"] for row in repo.library_grants(scopes)
                        if row["branch_id"] != branch_id and allows_editorial_branch(row, row["branch_id"])]
             neighbors = repo.many("branches", {"work_id": work_id, "branch_id": allowed}, order=("created_at", "branch_id"))
             titles = repo.author_branch_titles(allowed)
             result = []
             for row in neighbors:
-                if row["kind"] == "CANDIDATE" and (row.get("fork_ref") or {}).get("branch_id") == branch_id:
-                    relationship = "CANDIDATE"
-                elif here["kind"] == "CANDIDATE" and (here.get("fork_ref") or {}).get("branch_id") == row["branch_id"]:
-                    relationship = "PARENT"
+                if (row.get("fork_ref") or {}).get("branch_id") == branch_id:
+                    if row["kind"] == "CANDIDATE":
+                        relationship = "CANDIDATE"
+                    elif self._canonical_repair(row, canonical):
+                        relationship = "REPAIR_SUCCESSOR"
+                    else:
+                        continue
+                elif (here.get("fork_ref") or {}).get("branch_id") == row["branch_id"]:
+                    if here["kind"] == "CANDIDATE":
+                        relationship = "PARENT"
+                    elif self._canonical_repair(here, canonical):
+                        relationship = "REPAIR_PARENT"
+                    else:
+                        continue
                 else:
                     continue
                 result.append({"branch_id": row["branch_id"], "relationship": relationship,
                                "world_revision_id": row["head_revision_id"], "title": titles.get(row["branch_id"]),
                                "archived": row["author_archived"]})
             return {"branches": result}
+
+    @staticmethod
+    def _canonical_repair(branch, canon_branch_id):
+        return branch["kind"] == "REPAIR" and branch["branch_id"] == canon_branch_id
 
     def _scope(self, repo, work_id, source_branch_id, target_branch_id, scene_id):
         self.library.authorize(repo)
@@ -48,9 +63,13 @@ class AuthorBranchScenes:
             child, parent, parent_desk = source_row, target_row, target
         else:
             child, parent, parent_desk = target_row, source_row, source
-        require(child["kind"] == "CANDIDATE"
+        can_transfer = child["kind"] == "CANDIDATE" or (
+            target_branch_id == child["branch_id"]
+            and self._canonical_repair(child, repo.one("works", {"work_id": work_id})["canon_branch_id"])
+        )
+        require(can_transfer
                 and (child.get("fork_ref") or {}).get("branch_id") == parent["branch_id"],
-                "INVALID_ARGUMENT", "Choose an editorial candidate and its direct parent")
+                "INVALID_ARGUMENT", "Choose a direct editorial fork or carry prose into its promoted repair")
         return work_id, scene_id, source, target, child, parent_desk, target_grant
 
     @staticmethod

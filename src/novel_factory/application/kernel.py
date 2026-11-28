@@ -1015,7 +1015,7 @@ class Kernel:
                                   for key, version in base["scope_versions"].items()))
             inherited_events = r.many("revision_events", {"world_revision_id": base["world_revision_id"]})
             r.add_many("revision_events", ({**event, "world_revision_id": rid, "branch_id": bid} for event in inherited_events))
-            if kind == "CANDIDATE" and parent["head_revision_id"] == base_world_ref["world_revision_id"]:
+            if kind in {"CANDIDATE", "REPAIR"} and parent["head_revision_id"] == base_world_ref["world_revision_id"]:
                 r.capture_author_branch_base(base["work_id"], base_world_ref["branch_id"], bid, author_title)
             r.change("branches",{"branch_id":bid},{"head_revision_id":rid})
             result=world_ref(fields)

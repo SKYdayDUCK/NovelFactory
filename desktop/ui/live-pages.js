@@ -1446,21 +1446,41 @@ window.LivePages = (() => {
   async function branchChoices(context) {
     const { work_id, branch_id } = context.scene.view.world_ref;
     const data = await ask("library.branchScopes", { work_id, branch_id });
-    const options = data.branches.map((entry) => `<option value="${entry.branch_id}">${html(entry.title ||
-      (entry.relationship === "PARENT" ? "上游分支" : "试稿分支"))} · ${short(entry.branch_id)}${entry.archived ? " · 已归档" : ""}</option>`).join("");
+    if (!active(context)) return;
+    const relations = {
+      CANDIDATE: ["试稿分支", ""],
+      PARENT: ["上游分支", ""],
+      REPAIR_SUCCESSOR: ["修订后的正史", "out"],
+      REPAIR_PARENT: ["修订前的正史", "in"],
+    };
+    const options = data.branches.map((entry) => {
+      const [label, direction] = relations[entry.relationship] || relations.CANDIDATE;
+      return `<option value="${entry.branch_id}" data-direction="${direction}">${html(entry.title || label)} · ${short(entry.branch_id)}${entry.archived ? " · 已归档" : ""}</option>`;
+    }).join("");
     content(context, "comparison", options ? `<form class="in" data-live-branch-compare>
       <label>比较分支<select name="branch">${options}</select></label>
       <label>正文方向<select name="direction"><option value="in">从选中分支引入当前分支</option>
       <option value="out">从当前分支送入选中分支</option></select></label>
       ${toolbar('<button type="submit">比较三份正文</button>')}</form>` + slot("branch-apply", "")
-      : textPanel("当前书库没有可访问的上游分支或试稿分支。"));
+      : textPanel("当前书库没有可对照的分支。"));
+    const form = context.root.querySelector("[data-live-branch-compare]");
+    if (form) {
+      const syncDirection = () => {
+        const direction = form.elements.branch.selectedOptions[0]?.dataset.direction;
+        if (direction) form.elements.direction.value = direction;
+        form.elements.direction.disabled = Boolean(direction);
+      };
+      form.elements.branch.addEventListener("change", syncDirection);
+      syncDirection();
+    }
   }
 
   async function compareBranches(context, form) {
     const { id, view } = context.scene;
     const { work_id, branch_id } = view.world_ref;
     const other = form.elements.branch.value;
-    const inbound = form.elements.direction.value === "in";
+    const direction = form.elements.branch.selectedOptions[0]?.dataset.direction || form.elements.direction.value;
+    const inbound = direction === "in";
     const selection = { work_id, scene_id: id, source_branch_id: inbound ? other : branch_id,
       target_branch_id: inbound ? branch_id : other };
     content(context, "branch-apply", "");

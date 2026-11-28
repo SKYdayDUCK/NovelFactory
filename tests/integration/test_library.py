@@ -45,6 +45,63 @@ def update(runtime, universe, epoch, change):
     return tool(runtime, "update", **request), request
 
 
+def test_promoted_repair_can_carry_reviewed_parent_prose(kernel_env):
+    from test_history_repair import _reviewed_gift_repair
+
+    kernel = kernel_env["kernel"]
+    fixture = load_fixture(kernel, "r1_sword")
+    owner, parent = fixture["principal"], fixture["world_ref"]
+    old_access, old_scope = editorial(kernel, fixture)
+    old_desk = WorldDraftService(kernel, old_scope.principal, old_scope.work_id, old_scope.branch_id)
+    scene = str(uuid4())
+    prose = "石阶上有雨。"
+    source = old_desk.submit(parent, None, {
+        "placement": {"volume": 2, "chapter": 3, "position": 1, "title": "雨"},
+        "scene_text": prose,
+    }, "原分支稿件", "source-opening", scene_id=scene)["revision_ref"]
+
+    repaired = _reviewed_gift_repair(kernel, fixture=fixture)
+    new_world = repaired["repair"]["world_ref"]
+    new_access, new_scope = editorial(kernel, {**fixture, "world_ref": new_world})
+    wid, branch = new_scope.work_id, new_scope.branch_id
+    binding = LibraryBinding(wid, branch, (old_scope, new_scope), writable=True)
+    runtime = McpRuntime(kernel, new_access["principal"], binding)
+    selection = {"work_id": wid, "source_branch_id": old_scope.branch_id, "target_branch_id": branch, "scene_id": scene}
+    with pytest.raises(DomainError) as uncertain:
+        tool(runtime, "branch_scene_compare", **selection)
+    assert uncertain.value.code == "INVALID_ARGUMENT"
+
+    kernel.promote(owner, repaired["old"], new_world, "promote-repaired-world")
+    assert tool(runtime, "branch_scene_scopes", work_id=wid, branch_id=branch)["branches"][0]["relationship"] == "REPAIR_PARENT"
+    old_binding = LibraryBinding(wid, old_scope.branch_id, (old_scope, new_scope), writable=True)
+    old_runtime = McpRuntime(kernel, old_access["principal"], old_binding)
+    options = tool(old_runtime, "branch_scene_scopes", work_id=wid, branch_id=old_scope.branch_id)["branches"]
+    assert [(item["branch_id"], item["relationship"]) for item in options] == [(branch, "REPAIR_SUCCESSOR")]
+    preview = tool(old_runtime, "branch_scene_compare", **selection)
+    assert preview["status"] == "READY" and preview["world_differs"] and preview["base_revision_ref"] == source
+    with pytest.raises(DomainError) as unchecked:
+        tool(old_runtime, "branch_scene_apply", **selection, preview_hash=preview["preview_hash"],
+             acknowledge_world_difference=False, reason="携带旧原文", idempotency_key="transfer")
+    assert unchecked.value.code == "DRAFT_WORLD_REVIEW_REQUIRED"
+    command = {**selection, "preview_hash": preview["preview_hash"], "acknowledge_world_difference": True,
+               "reason": "核对后携带同一原文", "idempotency_key": "transfer"}
+    transferred = tool(old_runtime, "branch_scene_apply", **command)
+    assert tool(old_runtime, "branch_scene_apply", **command) == transferred
+    with TestClient(create_app(kernel, library_bindings={old_scope.principal: old_binding})) as client:
+        response = client.post("/api/v1/library/branch_scene_apply", json=command,
+                               headers={"Authorization": "Bearer " + old_access["token"]})
+        assert response.status_code == 200 and response.json() == transferred
+    assert transferred["source_revision_ref"] == source
+    assert transferred["target_world_ref"] == new_world
+    current = WorldDraftService(kernel, new_scope.principal, wid, branch)
+    assert current.read(scene_id=scene)["draft"]["fields"]["scene_text"] == prose
+    assert old_desk.read(scene_id=scene)["revision_ref"] == source
+    with pytest.raises(DomainError) as reverse:
+        tool(runtime, "branch_scene_compare", **{**selection, "source_branch_id": branch,
+                                                "target_branch_id": old_scope.branch_id})
+    assert reverse.value.code == "INVALID_ARGUMENT"
+
+
 def test_selective_scene_copy_uses_fork_baseline_and_current_branch_revisions(kernel_env):
     kernel = kernel_env["kernel"]
     fixture = load_fixture(kernel)
