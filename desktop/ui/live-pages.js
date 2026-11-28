@@ -137,10 +137,13 @@ window.LivePages = (() => {
           panel("章节与场景", row("章节 / 场景", "现行版本", "记录", "hd") + slot("scenes") + importPanel()) +
           panel("版本历史", slot("versions", "选择一个场景。") + slot("comparison", "") + branchForkPanel()),
           panel("选中场景", slot("scene", "选择一个场景。")) +
-          panel("分支审核与正文记录", toolbar('<label>记录类型　<select data-live-history-filter>' +
-            '<option value="">全部稿件记录</option><option value="author.draft_submitted">稿件修订</option>' +
+          panel("规划、审稿与正文记录", toolbar('<label>记录类型　<select data-live-history-filter>' +
+            '<option value="">全部记录</option><option value="planning.world_reviewed">设定审阅</option>' +
+            '<option value="planning.selected">卷纲采纳</option><option value="narrative.scene_planned">章场规划</option>' +
+            '<option value="author.draft_submitted">稿件修订</option><option value="author.branch_scene_adopted">分支转稿</option>' +
             '<option value="narrative.accepted">采纳正文</option><option value="editorial.review_submitted">审稿报告</option>' +
-            '<option value="release.frozen">冻结定稿</option></select></label>') + slot("history") + slot("evidence", "")) +
+            '<option value="release.frozen">冻结定稿</option><option value="story.external_completion.decided">全书独审判定</option>' +
+            '</select></label>') + slot("history") + slot("evidence", "")) +
           publicationPanel(),
         );
     } else {
@@ -1699,19 +1702,23 @@ window.LivePages = (() => {
     const { entries, next_cursor: cursor } = context.historyPage;
     const items = entries.length ? dates(entries.map((entry) => [
       html(moment(entry.created_at)), html(entry.label || entry.topic) +
+      (entry.historical_canon ? ' <small>旧正史 · ' + html(short(entry.world_ref.branch_id)) + "</small>" : "") +
       (entry.revision_ref ? ' <small class="mono">' + html(short(refId(entry.revision_ref))) + "</small>" : "") +
       continuityHistoryDetail(entry) +
       (entry.author_draft_ref ? ' <small class="mono">来源作者稿 ' + html(short(refId(entry.author_draft_ref))) + "</small>" : "") +
       (entry.batch_id && entry.total != null ? ' <small>' + html(`${entry.next_index} / ${entry.total} 场 · 批次 ${short(entry.batch_id)}`) + "</small>" : "") +
       (entry.scene_count != null ? " <small>" + html(`${entry.scene_count} 场 · 批次 ${entry.batch_id}`) + "</small>" : "") +
-      (entry.operation_id ? " " + click("查阅变更来源", "structure-record", entry.operation_id, "link") : "") +
-      (entry.entry_id && entry.channel ? " " + click(html(entry.channel + " · " + entry.unit), "publication-history", entry.event_id, "link") : "") +
+      (entry.operation_id && !entry.historical_canon ? " " + click("查阅变更来源", "structure-record", entry.operation_id, "link") : "") +
+      (entry.entry_id && entry.channel && !entry.historical_canon ? " " + click(html(entry.channel + " · " + entry.unit), "publication-history", entry.event_id, "link") : "") +
       (checkStates[entry.status] ? " " + badge(checkStates[entry.status], entry.status === "CLEAR" ? "" : "warn") : "") +
-      (entry.topic === draftTopic && entry.revision_ref ? " " +
+      (entry.topic === draftTopic && entry.revision_ref && !entry.historical_canon ? " " +
         click("查阅此修订", "history-draft", entry.event_id, "link") : "") +
-      (entry.can_read_evidence ? " " + click("查阅依据", "evidence", entry.event_id, "link") : ""),
+      (entry.can_read_evidence && (entry.topic !== draftTopic || entry.historical_canon) ?
+        " " + click("查阅依据", "evidence", entry.event_id, "link") : "") +
+      (entry.source_draft_ref ? " " + click("查阅转入原稿", "evidence-source", entry.event_id, "link") : ""),
     ])) : textPanel("此页没有可显示的生产记录。");
-    content(context, "history", items + pageButtons("history", cursor, context.historyTrail));
+    const scopeNote = context.branchOnlyHistory ? textPanel("当前服务提供本分支日志。") : "";
+    content(context, "history", scopeNote + items + pageButtons("history", cursor, context.historyTrail));
   }
   function historyFocused(context) {
     const focus = document.activeElement;
@@ -1725,21 +1732,64 @@ window.LivePages = (() => {
     if (trail.at(-1)) input.cursor = trail.at(-1);
     if (context.name === "manuscript") input.section = "MANUSCRIPT";
     if (context.historyTopic) input.topic = context.historyTopic;
+    if (!context.branchOnlyHistory) input.scope = "CANON_LINEAGE";
     let data;
     try {
-      data = await ask("world.history", input);
+      try {
+        data = await ask("world.history", input);
+      } catch (error) {
+        if (error.code !== "INVALID_ARGUMENT" || !input.scope || input.cursor ||
+            !active(context) || serial !== context.historySerial) throw error;
+        delete input.scope;
+        data = await ask("world.history", input);
+        if (active(context) && serial === context.historySerial) context.branchOnlyHistory = true;
+      }
     } catch (error) {
-      if (active(context) && serial === context.historySerial) throw error;
+      if (active(context) && serial === context.historySerial) {
+        if (background && ["VIEW_DENIED", "UNAUTHENTICATED"].includes(error.code)) {
+          context.historyPage = null;
+          context.evidence = null;
+          context.evidenceRequest = (context.evidenceRequest || 0) + 1;
+          content(context, "history", textPanel("当前连接已无权查阅这些记录。"));
+          content(context, "evidence", "");
+        }
+        throw error;
+      }
       return;
     }
     if (!active(context) || serial !== context.historySerial) return;
-    if (background && (context.busy || context.evidence || historyFocused(context) ||
-        (context.historyPage && context.historyPage.entries[0]?.event_id === data.entries[0]?.event_id))) return;
+    const open = background ? context.evidence : null;
+    const byId = new Map(data.entries.map((item) => [item.event_id, item]));
+    const openEntry = open && byId.get(open.event.event_id);
+    const keepOpen = open && (open.view === "source_draft" ? openEntry?.source_draft_ref : openEntry?.can_read_evidence);
+    if (background) {
+      if (context.busy || JSON.stringify(context.historyPage) === JSON.stringify(data)) return;
+      const lostAccess = context.historyPage?.entries.some((prior) => {
+        const next = byId.get(prior.event_id);
+        return (prior.historical_canon && !next) ||
+          (prior.can_read_evidence && next && !next.can_read_evidence) ||
+          (prior.source_draft_ref && !next?.source_draft_ref);
+      });
+      if (historyFocused(context) && !lostAccess && (!open || keepOpen)) return;
+    }
     context.historyPage = data;
     context.historyTrail = trail;
-    context.evidence = null;
     drawHistory(context);
-    content(context, "evidence", "");
+    if (!keepOpen) {
+      if (open) context.evidenceRequest = (context.evidenceRequest || 0) + 1;
+      context.evidence = null;
+      content(context, "evidence", "");
+    }
+  }
+
+  function historyDraftBody(values, annotations, scene) {
+    if (!scene) return Object.entries(values).map(([key, value]) =>
+      "<h4>" + html(worldFields[key] || key) + "</h4>" + prose(asText(value))).join("");
+    const notes = (annotations || []).filter((note) => typeof note.message === "string").map((note) =>
+      prose(note.message) + detailRows([["批注状态", note.status === "RESOLVED" ? "已处理" : "待处理"]]));
+    return prose(values.scene_text || "此版暂无正文。") +
+      (values.editor_note ? "<h4>编辑备注</h4>" + prose(values.editor_note) : "") +
+      (notes.length ? "<h4>段落批注</h4>" + notes.join("") : "");
   }
 
   async function readHistoryDraft(context, event) {
@@ -1757,13 +1807,7 @@ window.LivePages = (() => {
     const draft = view.draft;
     const values = draft.fields;
     const title = values.placement?.title || "世界草稿";
-    const notes = (view.annotations || []).filter((note) => typeof note.message === "string").map((note) =>
-      prose(note.message) + detailRows([["批注状态", note.status === "RESOLVED" ? "已处理" : "待处理"]]));
-    const body = event.scene_id ? prose(values.scene_text || "此版暂无正文。") +
-      (values.editor_note ? "<h4>编辑备注</h4>" + prose(values.editor_note) : "") +
-      (notes.length ? "<h4>段落批注</h4>" + notes.join("") : "") :
-      Object.entries(values).map(([key, value]) =>
-        "<h4>" + html(worldFields[key] || key) + "</h4>" + prose(asText(value))).join("");
+    const body = historyDraftBody(values, view.annotations, Boolean(event.scene_id));
     World.showComparison("<h3>" + html(title) + " · 历史修订</h3>" +
       detailRows([["修订", refId(view.revision_ref)], ["世界版本", draft.world_ref.world_revision_id],
         ["提交说明", draft.reason]]) + body);
@@ -1774,6 +1818,7 @@ window.LivePages = (() => {
     context.evidenceRequest = request;
     const current = () => active(context) && context.evidenceRequest === request;
     const input = { event_id: event.event_id };
+    if (event.historical_canon) input.scope = "CANON_LINEAGE";
     if (sceneIndex !== null) input.scene_index = sceneIndex;
     if (view !== null) input.view = view;
     if (trail.at(-1) !== null) input.offset = trail.at(-1);
@@ -1788,7 +1833,10 @@ window.LivePages = (() => {
     const item = data.content || {};
     context.evidence = { event, trail, index: sceneIndex, view, next: item.next_offset ?? null };
     let body;
-    if (typeof item.text === "string") {
+    if (data.kind === "AUTHOR_SCENE_DRAFT" || data.kind === "AUTHOR_WORLD_DRAFT") {
+      body = detailRows([["原稿保存版本", item.world_ref.world_revision_id], ["提交说明", item.reason]]) +
+        historyDraftBody(item.fields, item.annotations, data.kind === "AUTHOR_SCENE_DRAFT");
+    } else if (typeof item.text === "string") {
       body = prose(item.text) + (view === "original_review" ? click("返回判定记录", "evidence-index", "", "link") : "");
     } else if (data.kind === "EXTERNAL_BOOK_COMPLETION_ASSIGNMENT") {
       body = detailRows([["定稿卷数", item.volumes.length], ["审读章场数", item.scene_count],
@@ -1832,7 +1880,7 @@ window.LivePages = (() => {
       body = "<details><summary>查看回执内容</summary>" + prose(asText(item)) + "</details>";
     }
     content(context, "evidence", '<section class="in"><h3 tabindex="-1" data-live-focus="evidence">' +
-      html(item.title || event.label || data.kind) + "</h3>" +
+      html(item.title || (view === "source_draft" ? "转入前的原稿" : event.label) || data.kind) + "</h3>" +
       detailRows([["依据版本", refId(data.artifact_ref)], ["世界版本", event.world_ref?.world_revision_id]]) +
       body + pageButtons("evidence", item.next_offset, trail) +
       (sceneIndex === null ? "" : click("返回冻结目录", "evidence-index", "", "link")) + "</section>");
@@ -2079,6 +2127,8 @@ window.LivePages = (() => {
       case "evidence-prev": return readEvidence(context, evidence.event, evidence.trail.slice(0, -1), evidence.index, evidence.view);
       case "evidence-next": return readEvidence(context, evidence.event, [...evidence.trail, evidence.next], evidence.index, evidence.view);
       case "evidence-original": return readEvidence(context, evidence.event, [null], null, "original_review");
+      case "evidence-source": return readEvidence(context, historyPage.entries.find((item) => item.event_id === key),
+        [null], null, "source_draft");
       case "evidence-scene": return readEvidence(context, evidence.event, [null], Number(key));
       case "evidence-index": return readEvidence(context, evidence.event);
       case "task":
@@ -2323,8 +2373,8 @@ window.LivePages = (() => {
           if (context.name === "queue") await readQueue(context).catch(() => {});
           if (context.name === "overview") await loadSlot(context, "stats", "world.workflow", {}, (data) => overviewWorkflow(context, data));
         }
-        if (!context.busy && context.historyTrail.length === 1 && !context.evidence && !historyFocused(context)) {
-          await readHistory(context, [null], true).catch(() => {});
+        if (!context.busy) {
+          await readHistory(context, context.historyTrail, true).catch(() => {});
         }
       }
       scheduleUpdates(context);

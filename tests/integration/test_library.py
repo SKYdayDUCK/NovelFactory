@@ -7,7 +7,7 @@ from sqlalchemy.exc import IntegrityError
 
 from novel_factory.application.bound_tools import invoke_bound_tool
 from novel_factory.application.library import LibraryBinding, LibraryWork
-from novel_factory.application.mcp_runtime import McpRuntime, ProjectBinding
+from novel_factory.application.mcp_runtime import AuthorDeskBinding, McpRuntime, ProjectBinding
 from novel_factory.application.planning import PlanningService
 from novel_factory.application.world_drafts import FULL_STORY, WorldDraftService
 from novel_factory.domain.errors import DomainError
@@ -45,7 +45,7 @@ def update(runtime, universe, epoch, change):
     return tool(runtime, "update", **request), request
 
 
-def test_promoted_repair_can_carry_reviewed_parent_prose(kernel_env):
+def test_promoted_repair_can_carry_reviewed_parent_prose(kernel_env, monkeypatch):
     from test_history_repair import _reviewed_gift_repair
 
     kernel = kernel_env["kernel"]
@@ -100,6 +100,39 @@ def test_promoted_repair_can_carry_reviewed_parent_prose(kernel_env):
         tool(runtime, "branch_scene_compare", **{**selection, "source_branch_id": branch,
                                                 "target_branch_id": old_scope.branch_id})
     assert reverse.value.code == "INVALID_ARGUMENT"
+    desk_runtime = McpRuntime(kernel, new_scope.principal, AuthorDeskBinding(wid, branch, history_works=(old_scope,)))
+    history_args = {"scope": "CANON_LINEAGE", "topic": "author.branch_scene_adopted"}
+    item, = invoke_bound_tool(desk_runtime, "nf_world_draft_history", history_args)["entries"]
+    assert item["source_draft_ref"] == source and item["revision_ref"] == transferred["revision_ref"]
+    args = {"event_id": item["event_id"], "view": "source_draft"}
+    result = invoke_bound_tool(desk_runtime, "nf_world_draft_evidence", args)
+    assert result["artifact_ref"] == source
+    assert result["content"]["world_ref"] == parent
+    assert result["content"]["world_ref"] != transferred["source_world_ref"]
+    assert result["content"]["fields"]["scene_text"] == prose
+    path = f"/api/v1/works/{wid}/branches/{branch}/world-draft/evidence"
+    headers = {"Authorization": "Bearer " + new_access["token"]}
+    with TestClient(create_app(kernel, library_bindings={new_scope.principal: binding})) as client:
+        assert client.post(path, json=args, headers=headers).json() == result
+        kernel.revoke_grant(owner, old_scope.principal.grant_id)
+        assert client.post(path, json=args, headers=headers).status_code == 403
+    retained, = invoke_bound_tool(desk_runtime, "nf_world_draft_history", history_args)["entries"]
+    assert retained["event_id"] == item["event_id"] and "source_draft_ref" not in retained
+    target = invoke_bound_tool(desk_runtime, "nf_world_draft_evidence", {"event_id": item["event_id"]})
+    assert target["artifact_ref"] == transferred["revision_ref"]
+    assert target["content"]["world_ref"] == new_world
+    read_artifact = kernel.artifact
+
+    def corrupt_draft(repo, ref, work_id, **filters):
+        row = read_artifact(repo, ref, work_id, **filters)
+        if ref == target["artifact_ref"]:
+            row["payload"]["fields"]["scene_text"] = "Projection fault after reading the immutable record."
+        return row
+
+    monkeypatch.setattr(kernel, "artifact", corrupt_draft)
+    with pytest.raises(DomainError) as corrupt:
+        invoke_bound_tool(desk_runtime, "nf_world_draft_evidence", {"event_id": item["event_id"]})
+    assert corrupt.value.code == "PROJECTION_CORRUPT"
 
 
 def test_selective_scene_copy_uses_fork_baseline_and_current_branch_revisions(kernel_env):

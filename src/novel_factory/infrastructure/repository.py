@@ -4,7 +4,7 @@ from __future__ import annotations
 from functools import lru_cache
 
 from sqlalchemy import (
-    Text, and_, bindparam, case, delete, func, literal_column, or_, select, text, tuple_, update,
+    Text, and_, bindparam, case, delete, func, literal_column, or_, select, text, tuple_, union_all, update,
 )
 from sqlalchemy.dialects.postgresql import UUID, insert
 
@@ -453,32 +453,69 @@ class KernelRepository:
                 "start_tick": start["tick"], "start_phase": start["phase"],
                 "end_tick": end["tick"], "end_phase": end["phase"]}))
 
-    def author_history_event(self, work_id, branch_id, event_id):
+    def prior_canon_history_cuts(self, work_id, branch_id):
+        work = self.one("works", {"work_id": work_id})
+        if work["canon_branch_id"] != branch_id:
+            return {}
+        promotion_table = self.tables["promotions"]
+        outbox_table = self.tables["outbox"]
+        promotions, outbox = promotion_table.c, outbox_table.c
+        rows = self.conn.execute(select(
+            promotions.old_world_ref["branch_id"].astext,
+            promotions.new_world_ref["branch_id"].astext,
+            func.coalesce(outbox.created_at, promotions.created_at),
+        ).select_from(promotion_table.outerjoin(
+            outbox_table, outbox.dedupe_key == literal_column("'promote:'") + promotions.promotion_id.cast(Text)
+        )).where(promotions.work_id == work_id))
+        by_successor = {new: (old, promoted_at) for old, new, promoted_at in rows}
+        cuts = {}
+        while branch_id in by_successor:
+            branch_id, promoted_at = by_successor[branch_id]
+            cuts[branch_id] = promoted_at
+        return cuts
+
+    @staticmethod
+    def _author_history_branches(scope_branch, created_at, branch_id, prior_cuts):
+        return or_(scope_branch == branch_id, *(
+            and_(scope_branch == prior, created_at <= cut) for prior, cut in (prior_cuts or {}).items()
+        ))
+
+    def author_history_event(self, work_id, branch_id, event_id, *, prior_cuts=None):
         outbox = self.tables["outbox"].c
         scope_work, scope_branch, has_world_ref = outbox_world_scope(outbox.payload)
         row = self.conn.execute(select(outbox.topic, outbox.payload).where(
             outbox.outbox_id == event_id,
             has_world_ref,
             scope_work == work_id,
-            scope_branch == branch_id,
+            self._author_history_branches(scope_branch, outbox.created_at, branch_id, prior_cuts),
         )).mappings().one_or_none()
         return dict(row) if row is not None else None
 
-    def author_history_page(self, work_id, branch_id, topics, cursor, limit, *, scene_drafts_only=False):
+    def author_history_page(self, work_id, branch_id, topics, cursor, limit, *,
+                            scene_drafts_only=False, prior_cuts=None):
         outbox = self.tables["outbox"].c
         scope_work, scope_branch, has_world_ref = outbox_world_scope(outbox.payload)
         order = (outbox.created_at, outbox.outbox_id)
         events = select(outbox.outbox_id, outbox.topic, outbox.created_at, outbox.payload).where(
             has_world_ref,
             scope_work == work_id,
-            scope_branch == branch_id,
             outbox.topic.in_(topics),
         )
         if scene_drafts_only:
             events = events.where((outbox.topic != "author.draft_submitted") | outbox.payload["scene_id"].astext.is_not(None))
         if cursor is not None:
             events = events.where(tuple_(*order) < tuple(cursor[column.key] for column in order))
-        page = events.order_by(*(column.desc() for column in order)).limit(limit).subquery()
+        ordered = events.order_by(*(column.desc() for column in order)).limit(limit)
+        current = ordered.where(scope_branch == branch_id)
+        if prior_cuts:
+            # Page each indexed branch first. No branch can contribute more
+            # than the requested number of rows to the merged result.
+            slices = [current, *(ordered.where(scope_branch == prior, outbox.created_at <= cut)
+                                 for prior, cut in prior_cuts.items())]
+            merged = union_all(*(select(item.subquery()) for item in slices)).subquery()
+            page = select(merged).order_by(merged.c.created_at.desc(), merged.c.outbox_id.desc()).limit(limit).subquery()
+        else:
+            page = current.subquery()
 
         artifacts = self.tables["artifacts"]
         raw_revision_id = page.c.payload[("revision_ref", "artifact_revision_id")].astext

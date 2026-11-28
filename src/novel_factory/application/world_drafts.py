@@ -13,7 +13,9 @@ from novel_factory.application.author_replacements import AuthorReplacements
 from novel_factory.application.author_search import search_drafts
 from novel_factory.application.import_extractions import ImportExtractions
 from novel_factory.application.kernel import require
+from novel_factory.application.planning import can_read_plan_evidence, require_plan_evidence_planes
 from novel_factory.application.queries import WorldQueryService
+from novel_factory.application.release import _payload
 from novel_factory.application.scene_annotations import (
     apply_annotation,
     display_annotations,
@@ -147,21 +149,72 @@ class WorldDraftService:
         from novel_factory.application.author_workflow import author_workflow_status
         return author_workflow_status(self)
 
-    def _history_grants(self, repo, rows):
-        if not self.history_scopes:
-            return {}
-        worlds = (source["world_ref"] for row in rows for source in row["payload"].get("historical_sources", ()))
-        sources = {(world["work_id"], world["branch_id"])
-                   for world in worlds}
+    def _history_grants(self, repo, sources):
         scopes = {scope: self.history_scopes[scope] for scope in sources & self.history_scopes.keys()}
         if not scopes:
             return {}
         return {(grant["work_id"], grant["branch_id"]): grant for grant in repo.library_grants(scopes)
                 if allows_editorial_branch(grant, grant["branch_id"])}
 
-    def history(self, cursor=None, limit=50, section=None, topic=None):
+    def _lineage_history(self, repo, scope):
+        if scope is None or not self.history_scopes:
+            return {}, {}
+        cuts = repo.prior_canon_history_cuts(self.work_id, self.branch_id)
+        grants = self._history_grants(repo, {(self.work_id, branch) for branch in cuts})
+        return {branch: cuts[branch] for _, branch in grants}, grants
+
+    def _history_evidence_grants(self, repo, rows):
+        sources = set()
+        for event in rows:
+            payload = event["payload"]
+            worlds = [source["world_ref"] for source in payload.get("historical_sources", ())]
+            if event["topic"] == "author.branch_scene_adopted":
+                worlds.append(payload["source_world_ref"])
+            sources.update((world["work_id"], world["branch_id"]) for world in worlds)
+        return self._history_grants(repo, sources)
+
+    @staticmethod
+    def _restricted_history_grant(grant, source):
+        if source is None:
+            return grant
+        return {**grant, "planes": set(grant["planes"]) & set(source["planes"]),
+                "capabilities": set(grant["capabilities"]) & set(source["capabilities"]),
+                "actor_id": grant["actor_id"] or source["actor_id"]}
+
+    def _history_entry_grant(self, grant, history, payload):
+        return self._restricted_history_grant(
+            grant, history.get((self.work_id, payload["world_ref"]["branch_id"]))
+        )
+
+    def _history_entries(self, repo, page, grant, lineage):
+        historical = self._history_evidence_grants(repo, page)
+        entries, restricted_plans = [], []
+        for row in page:
+            payload = row["payload"]
+            event_grant = self._history_entry_grant(grant, lineage, payload)
+            item = entry(row, event_grant, historical)
+            if item["world_ref"]["branch_id"] != self.branch_id:
+                item["historical_canon"] = True
+            if (item.get("can_read_evidence") and evidence_kind(row["topic"], payload) == "PLAN_REVISION"
+                    and (event_grant["actor_id"] is not None
+                         or not {"WORLD", "BELIEF"} <= set(event_grant["planes"]))):
+                restricted_plans.append((item, event_grant))
+            entries.append(item)
+        if restricted_plans:
+            plan_ids = [item["revision_ref"]["artifact_revision_id"] for item, _ in restricted_plans]
+            plans = {plan["artifact_revision_id"]: plan["payload"]
+                     for plan in repo.many("artifacts", {"work_id": self.work_id, "kind": "PLAN_REVISION",
+                                                        "artifact_revision_id": plan_ids})}
+            for item, event_grant in restricted_plans:
+                plan = plans.get(item["revision_ref"]["artifact_revision_id"])
+                if plan is None or not can_read_plan_evidence(event_grant, plan):
+                    del item["can_read_evidence"]
+        return entries
+
+    def history(self, cursor=None, limit=50, section=None, topic=None, scope=None):
         args = {"limit": limit, **{key: value for key, value in
-                                 (("cursor", cursor), ("section", section), ("topic", topic)) if value is not None}}
+                                 (("cursor", cursor), ("section", section), ("topic", topic), ("scope", scope))
+                                 if value is not None}}
         require(
             _VALIDATORS["nf_world_draft_history"].is_valid(args),
             "INVALID_ARGUMENT",
@@ -180,16 +233,15 @@ class WorldDraftService:
                 "History cursor requires a timezone",
             )
             position = {"created_at": created_at, "outbox_id": cursor["event_id"]}
-        with self.kernel.db.uow(write=False) as repo:
+        with self.kernel.db.uow(write=False, repeatable_read=True) as repo:
             grant = self.authorize(repo)
+            cuts, lineage = self._lineage_history(repo, scope)
             topics = MANUSCRIPT_TOPICS if section else TOPICS
             rows = repo.author_history_page(
                 self.work_id, self.branch_id, [key for key in topics if topic is None or key == topic],
-                position, limit + 1, scene_drafts_only=section == "MANUSCRIPT",
+                position, limit + 1, scene_drafts_only=section == "MANUSCRIPT", prior_cuts=cuts,
             )
-            page = rows[:limit]
-            historical = self._history_grants(repo, page)
-            entries = [entry(row, grant, historical) for row in page]
+            entries = self._history_entries(repo, rows[:limit], grant, lineage)
             next_cursor = (
                 {key: entries[-1][key] for key in ("created_at", "event_id")}
                 if len(rows) > limit
@@ -197,33 +249,63 @@ class WorldDraftService:
             )
             return {"entries": entries, "next_cursor": next_cursor}
 
-    def evidence(self, event_id, scene_index=None, offset=None, limit=None, view=None):
+    def evidence(self, event_id, scene_index=None, offset=None, limit=None, view=None, scope=None):
         from novel_factory.application.author_manuscripts import (
             MANUSCRIPT_EVIDENCE_KINDS, read_manuscript_evidence,
         )
         page = {key: value for key, value in {"scene_index": scene_index, "offset": offset, "limit": limit, "view": view}.items()
                 if value is not None}
         require(
-            _VALIDATORS["nf_world_draft_evidence"].is_valid({"event_id": event_id, **page}),
+            _VALIDATORS["nf_world_draft_evidence"].is_valid(
+                {"event_id": event_id, **page, **({"scope": scope} if scope is not None else {})}
+            ),
             "INVALID_ARGUMENT",
             "Invalid history event",
         )
         with self.kernel.objects.lock(), self.kernel.db.uow(write=False, repeatable_read=True) as repo:
             grant = self.authorize(repo)
-            event = repo.author_history_event(self.work_id, self.branch_id, event_id)
-            kind = evidence_kind(event["topic"], event["payload"]) if event else None
-            require(event and can_read_evidence(kind, grant, event["payload"], self._history_grants(repo, (event,))),
+            cuts, lineage = self._lineage_history(repo, scope)
+            event = repo.author_history_event(self.work_id, self.branch_id, event_id, prior_cuts=cuts)
+            require(event is not None, "VIEW_DENIED", "History evidence unavailable")
+            payload = event["payload"]
+            grant = self._history_entry_grant(grant, lineage, payload)
+            historical = self._history_evidence_grants(repo, (event,))
+            if view == "source_draft":
+                require(event["topic"] == "author.branch_scene_adopted" and len(page) == 1,
+                        "INVALID_ARGUMENT", "Select the source of a manuscript transfer")
+                source = payload["source_world_ref"]
+                source_grant = historical.get((source["work_id"], source["branch_id"]))
+                require(source_grant and can_read_evidence(
+                    "AUTHOR_SCENE_DRAFT", self._restricted_history_grant(grant, source_grant)
+                ), "VIEW_DENIED", "History evidence unavailable")
+                return self._historical_author_draft(
+                    repo, "AUTHOR_SCENE_DRAFT", payload["source_revision_ref"], source, payload["scene_id"]
+                )
+            kind = evidence_kind(event["topic"], payload)
+            require(can_read_evidence(kind, grant, payload, historical),
                     "VIEW_DENIED", "History evidence unavailable")
             if kind in MANUSCRIPT_EVIDENCE_KINDS:
                 return read_manuscript_evidence(self.kernel, repo, event, kind, **page)
             require(not page, "INVALID_ARGUMENT", "This evidence has no passage selection")
-            ref = event["payload"][TOPICS[event["topic"]][1]]
-            artifact = self.kernel.artifact(repo, ref, self.work_id, kind=kind)
+            ref = payload[TOPICS[event["topic"]][1]]
+            if kind in {"AUTHOR_SCENE_DRAFT", "AUTHOR_WORLD_DRAFT"}:
+                return self._historical_author_draft(repo, kind, ref, payload["world_ref"], payload.get("scene_id"))
+            artifact = _payload(repo, self.kernel, ref, self.work_id, kind)
             if kind == "PLAN_REVISION":
-                from .planning import require_plan_evidence_planes
+                require_plan_evidence_planes(grant, artifact)
+            return {"kind": kind, "artifact_ref": ref, "content": artifact}
 
-                require_plan_evidence_planes(grant, artifact["payload"])
-            return {"kind": kind, "artifact_ref": ref, "content": artifact["payload"]}
+    def _historical_author_draft(self, repo, kind, ref, through, scene_id):
+        draft = _payload(repo, self.kernel, ref, self.work_id, kind)
+        saved_at = draft["world_ref"]
+        require(draft.get("scene_id") == scene_id and repo.ancestor(saved_at, through),
+                "VIEW_DENIED", "History evidence unavailable")
+        content = {key: draft[key] for key in ("fields", "reason", "world_ref")}
+        if scene_id is not None:
+            content["annotations"] = display_annotations(
+                draft.get("annotations", []), paragraphs_of(draft["fields"].get("scene_text", ""))
+            )
+        return {"kind": kind, "artifact_ref": ref, "content": content}
 
     def world_query(self, **request):
         require(

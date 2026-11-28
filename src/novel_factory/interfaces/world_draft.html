@@ -1191,11 +1191,11 @@
       return content;
     }
 
-    function historyEvidence(entry) {
+    function historyEvidence(entry, defaultView) {
       const details = document.createElement("details");
       details.className = "history-evidence";
       const summary = document.createElement("summary");
-      summary.textContent = "查看证据";
+      summary.textContent = defaultView === "source_draft" ? "查阅转入原稿" : "查看证据";
       summary.dataset.eventId = entry.event_id;
       const feedback = document.createElement("p");
       feedback.setAttribute("role", "status");
@@ -1293,6 +1293,7 @@
         feedback.textContent = "正在读取证据…";
         try {
           const input = { event_id: entry.event_id };
+          if (entry.historical_canon) input.scope = "CANON_LINEAGE";
           if (trail.at(-1)) input.offset = trail.at(-1);
           if (sceneIndex !== undefined) input.scene_index = sceneIndex;
           if (view !== undefined) input.view = view;
@@ -1308,7 +1309,7 @@
         }
       }
       details.ontoggle = () => {
-        if (details.open && !currentPage) loadEvidence();
+        if (details.open && !currentPage) loadEvidence([0], undefined, false, defaultView);
       };
       return details;
     }
@@ -1330,6 +1331,7 @@
         meta.append(" · ", historyReference("批注", entry.annotation_change.annotation_id));
       }
       if (entry.review_state) meta.append(" · ", reviewStateLabels[entry.review_state] ?? entry.review_state);
+      if (entry.historical_canon) meta.append(" · ", historyReference("旧正史", entry.world_ref.branch_id));
       item.append(heading, meta);
       if (entry.changed_fields?.length) {
         const fields = entry.scene_id ? sceneFields : worldFields;
@@ -1350,7 +1352,7 @@
           : "已核对声明的收支，余额足够";
         item.append(findings);
       }
-      if (entry.topic === "author.draft_submitted" && revision) {
+      if (entry.topic === "author.draft_submitted" && revision && !entry.historical_canon) {
         const button = document.createElement("button");
         button.type = "button";
         button.textContent = "查看此修订";
@@ -1358,7 +1360,10 @@
         button.onclick = () => run(() => openHistoryRevision(entry));
         item.append(button);
       }
-      if (entry.can_read_evidence === true) item.append(historyEvidence(entry));
+      if (entry.can_read_evidence === true && (entry.topic !== "author.draft_submitted" || entry.historical_canon)) {
+        item.append(historyEvidence(entry));
+      }
+      if (entry.source_draft_ref) item.append(historyEvidence(entry, "source_draft"));
       return item;
     }
 
@@ -1401,14 +1406,22 @@
       const cursor = trail.at(-1);
       if (!historyPage) historyStatus("正在读取创作日志…");
       try {
-        const page = await call("world-draft", "history", cursor ? { cursor } : {}, request.signal);
+        const page = await call("world-draft", "history",
+          { scope: "CANON_LINEAGE", ...(cursor ? { cursor } : {}) }, request.signal);
         if (!request.signal.aborted) drawHistory(page, trail);
-      } catch {
-        if (!request.signal.aborted) historyStatus("暂时无法读取创作日志。");
+      } catch (error) {
+        if (!request.signal.aborted) {
+          if (["VIEW_DENIED", "UNAUTHENTICATED"].includes(error.message)) {
+            historyPage = undefined;
+            el("history-list").replaceChildren();
+            el("history-pages").hidden = true;
+          }
+          historyStatus("暂时无法读取创作日志。");
+        }
       } finally {
         if (historyRequest === request) {
           historyRequest = null;
-          if (historyVisible() && historyTrail.length === 1) historyTimer = setTimeout(loadHistory, 10000);
+          if (historyVisible()) historyTimer = setTimeout(loadHistory, 10000);
         }
       }
     }

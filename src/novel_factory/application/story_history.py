@@ -93,20 +93,25 @@ EDITORIAL_EVIDENCE = {
     "story.external_completion.decided": "EXTERNAL_BOOK_COMPLETION_DECISION",
 }
 MANUSCRIPT_TOPICS = {
-    *MANUSCRIPT_EVIDENCE, *CHECK_EVIDENCE, *EDITORIAL_EVIDENCE, *SETTING_IMPACT_TOPICS, *CONTINUITY_TOPICS,
+    *PLANNING_EVIDENCE, *MANUSCRIPT_EVIDENCE, *CHECK_EVIDENCE, *EDITORIAL_EVIDENCE,
+    *SETTING_IMPACT_TOPICS, *CONTINUITY_TOPICS,
     "author.draft_submitted", "author.import_staged", "author.import_applied", "author.import_rebased", "author.import_withdrawn",
     "author.import_extraction_proposed", "author.import_extraction_reviewed",
     "author.publication_scheduled", "author.publication_reported",
     "author.replacement_applied", "author.replacement_undone",
     "author.scene_restructured",
     "author.branch_scene_adopted",
-    "planning.world_reviewed",
+    "planning.candidate",
 }
 EDIT_PHASE = {"STRUCTURE": "结构编辑", "SEAM": "核对章间接缝", "LANGUAGE": "语言编辑"}
 WORLD_EVIDENCE = {"WORLD_DOSSIER", "DOSSIER_REVIEW", "RELEASE_RECORD", "WRITING_BATCH"}
 
 
 def evidence_kind(topic, payload):
+    if topic == "author.draft_submitted":
+        return "AUTHOR_SCENE_DRAFT" if payload.get("scene_id") else "AUTHOR_WORLD_DRAFT"
+    if topic == "author.branch_scene_adopted":
+        return "AUTHOR_SCENE_DRAFT"
     if topic == "planning.candidate" and payload.get("kind") in PLAN_LABELS:
         return payload["kind"]
     return (PLANNING_EVIDENCE.get(topic) or MANUSCRIPT_EVIDENCE.get(topic)
@@ -122,6 +127,8 @@ def can_read_evidence(kind, grant, payload=None, history_grants=None):
             through is not None and point_key(through) > point_key(historical["max_story_time"])
         ):
             return False
+    if kind in {"AUTHOR_SCENE_DRAFT", "AUTHOR_WORLD_DRAFT"}:
+        return "READ" in grant["capabilities"] and "PLAN" in grant["planes"]
     if kind in CHECK_EVIDENCE.values() or kind in EDITORIAL_EVIDENCE.values() or kind == "SCENE_PLAN":
         return (
             "PLAN_READ" in grant["capabilities"]
@@ -166,6 +173,10 @@ def entry(row, grant, history_grants=None):
         detail = {key: payload[key] for key in ("operation_id", "action")}
     elif topic == "author.branch_scene_adopted":
         detail["scene_id"] = payload["scene_id"]
+        source = payload["source_world_ref"]
+        source_grant = (history_grants or {}).get((source["work_id"], source["branch_id"]))
+        if source_grant is not None and can_read_evidence("AUTHOR_SCENE_DRAFT", grant):
+            detail["source_draft_ref"] = payload["source_revision_ref"]
     elif topic in SETTING_IMPACT_TOPICS:
         record = payload.get("receipt", payload)
         detail = {key: record[key] for key in ("setting_id", "scene_id", "impact_count", "status") if key in record}

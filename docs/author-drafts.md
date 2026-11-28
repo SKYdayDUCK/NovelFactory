@@ -114,7 +114,9 @@ HTTP 路径统一从 `/api/v1/works/{work_id}/branches/{branch_id}` 开始，通
 
 作品运行期间，管理员可通过 `POST /api/v1/proposals` 在当前世界版本提交 `REGISTER_ENTITY`，在精确故事时点登记新人物、道具、地点或知识载体。请求包含稳定身份、实体类型、名称和不可变的资料或正文来源。由现有世界提案与严格头接受链采纳，其中的原始依据会随事件留存。用对应的关系命令登记新实体的持有与位置，用角色认知命令记录某位角色何时获知设定。
 
-传空对象读取最新一页。后续页传回响应的 `next_cursor`，键为带时区的 `created_at` 与 `event_id`。`section: "MANUSCRIPT"` 选取书稿与审核记录，`topic` 可进一步定位 `narrative.accepted`、`editorial.review_submitted`、`release.frozen` 等操作。HTTP、MCP 和桌面使用相同的服务端筛选与分页。日志只显示该作品分支的事件。早于本次改动且没有写入作品分支的旧审读、重规划及定稿通知仍保留，当前日志从已带分支的记录开始显示。
+传空对象读取当前分支的最新一页。后续页传回响应的 `next_cursor`，键为带时区的 `created_at` 与 `event_id`。`section: "MANUSCRIPT"` 选取规划、书稿与审核记录，`topic` 可进一步定位 `narrative.accepted`、`editorial.review_submitted`、`release.frozen` 等操作。HTTP、MCP 和桌面使用相同的筛选与分页。没有写入作品分支的旧审读、重规划及定稿通知不会出现在此查询中。
+
+桌面创作日志使用 `scope: "CANON_LINEAGE"`。从当前正史分支查询时，服务合并已授权旧正史分支在被替换前的记录，并标记 `historical_canon`。HTTP 与 MCP 用同一参数翻页和查阅旧条目的证据。旧分支须在当前桌的历史授权绑定中登记。详情同时核验两端权限，并按原有世界版本打开冻结稿或旧稿。来源授权撤回后，列表与详情随即按新权限执行。转稿日志仍可回看目标修订，双线均获授权时带 `view: "source_draft"` 打开转入前的精确原稿。渠道排期仍从当前分支筛选可交付稿件。
 
 打开正式规划和稿件工件还需 `PLAN_READ` 权限。世界设定、其审阅、写作批次和冻结稿另需 `WORLD` 查询面。章场细则、事实提取和世界核对使用完整分支编辑授权，并要求同时有 `WORLD` 和 `BELIEF`。界面按每条事件返回的权限展示详情入口。正文通过 `offset` 和 `limit` 按 Unicode 码点分页，每页包含原稿哈希、版本及文本跨度。定稿先列出场次，提供 `scene_index` 再读该场正文。核对证据按条目分页，默认 10 条，最多 20 条。
 

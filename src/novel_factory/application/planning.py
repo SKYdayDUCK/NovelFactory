@@ -22,7 +22,7 @@ def _id():
     return str(uuid4())
 
 
-def require_plan_evidence_planes(grant, plan):
+def can_read_plan_evidence(grant, plan):
     needed = set()
     for node in plan["nodes"]:
         for condition in node["hard_preconditions"]:
@@ -30,7 +30,11 @@ def require_plan_evidence_planes(grant, plan):
                 needed.update(("WORLD", "BELIEF"))
             elif condition["kind"] == "EVENT_BEFORE" or "at" in condition:
                 needed.add("WORLD")
-    require(not needed or (needed <= set(grant["planes"]) and grant["actor_id"] is None),
+    return not needed or (needed <= set(grant["planes"]) and grant["actor_id"] is None)
+
+
+def require_plan_evidence_planes(grant, plan):
+    require(can_read_plan_evidence(grant, plan),
             "VIEW_DENIED", "Historical planning checks require access to their evidence planes")
 
 

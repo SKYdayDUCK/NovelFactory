@@ -233,14 +233,15 @@ _TOOLS["nf_world_draft_submit"] = ("Submit a versioned editorial patch and check
     _draft_patch(_draft_fields))
 _TOOLS["nf_world_draft_activity"] = ("Read recent author and registered editorial Agent activity in the bound branch.", object_schema())
 _TOOLS["nf_world_draft_workflow"] = ("Read the production queue and its recent tasks for the bound work branch.", object_schema())
-_TOOLS["nf_world_draft_history"] = ("Page committed planning, writing, review, and completion events for the bound work branch.",
-    object_schema(optional=("cursor", "limit", "section", "topic"),
+_history_scope = {"const": "CANON_LINEAGE"}
+_TOOLS["nf_world_draft_history"] = ("Page committed writing events for the bound branch, optionally including authorized former canon.",
+    object_schema(optional=("cursor", "limit", "section", "topic", "scope"), scope=_history_scope,
                   cursor=object_schema(created_at={"type": "string", "format": "date-time"}, event_id=_UUID),
                   limit={"type": "integer", "minimum": 1, "maximum": 100},
                   section={"const": "MANUSCRIPT"}, topic={"enum": list(_HISTORY_TOPICS)}))
 _TOOLS["nf_world_draft_evidence"] = ("Read exact planning, manuscript, review or release evidence from a history event.",
-    object_schema(optional=("scene_index", "offset", "limit", "view"), event_id=_UUID,
-                  view={"const": "original_review"},
+    object_schema(optional=("scene_index", "offset", "limit", "view", "scope"), event_id=_UUID, scope=_history_scope,
+                  view={"enum": ["original_review", "source_draft"]},
                   scene_index={"type": "integer", "minimum": 0, "maximum": 9007199254740991},
                   offset={"type": "integer", "minimum": 0, "maximum": 9007199254740991},
                   limit={"type": "integer", "minimum": 1, "maximum": 8000}))

@@ -318,6 +318,17 @@ def test_temporal_plan_checks_match_gui_transport_and_preserve_misbelief(kernel_
     stored = invoke_bound_tool(runtime, "nf_world_draft_plan_submit",
                                {**submit, "idempotency_key": "candidate-with-checks"}, transport="mcp")
     assert stored["status"] == "SAVED_CANDIDATE" and stored["review"]["world_effects_applied"] == 0
+    args = {"section": "MANUSCRIPT", "topic": "planning.candidate", "scope": "CANON_LINEAGE"}
+    published = invoke_bound_tool(runtime, "nf_world_draft_history", args)["entries"]
+    source = next(item for item in published if item["revision_ref"] == stored["artifact_ref"])
+    assert source["can_read_evidence"]
+    limited_runtime = McpRuntime(kernel, limited["principal"], runtime.binding)
+    rows = invoke_bound_tool(limited_runtime, "nf_world_draft_history", args)["entries"]
+    restricted = next(item for item in rows if item["event_id"] == source["event_id"])
+    assert "can_read_evidence" not in restricted
+    with pytest.raises(DomainError) as protected_evidence:
+        invoke_bound_tool(limited_runtime, "nf_world_draft_evidence", {"event_id": source["event_id"]})
+    assert protected_evidence.value.code == "VIEW_DENIED"
     with kernel.db.uow(write=False) as repo:
         assert kernel.head(repo, world["work_id"], world["branch_id"]) == world
 

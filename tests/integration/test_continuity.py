@@ -11,6 +11,7 @@ from test_history_repair import _reviewed_gift_repair
 from test_release import accept_draft, release_request, setup_batch, write_scene
 
 from novel_factory.application.continuity import ContinuityService
+from novel_factory.application.bound_tools import invoke_bound_tool
 from novel_factory.application.external_story_completion import decide, prepare
 from novel_factory.application.library import LibraryBinding, LibraryWork
 from novel_factory.application.mcp_runtime import AuthorDeskBinding, McpRuntime
@@ -250,7 +251,13 @@ def test_retcon_propagates_to_later_volumes_and_requires_fresh_evidence(kernel_e
     pub, _, _ = qualify(s, p, reviewer(k, f), wid, initial)
     initial_receipt = s.publish(p, wid, pub)
     old_export = ReleaseService(k).export_release(p, wid, first["release_ref"])
+    writer = k.issue_grant(p, wid, role_id="author_agent", branch_ids=[old["branch_id"]],
+        capabilities=["READ", "ARTIFACT_WRITE"], planes=["PLAN"], max_story_time=FULL_STORY)["principal"]
+    old_desk = WorldDraftService(k, writer, wid, old["branch_id"])
+    passage = "修复前的原稿。"
+    draft = old_desk.submit(old, None, {"premise": passage}, "固定旧世界编辑内容", "saved:" + uid())
     new = k.promote(p, old, history["repair"]["world_ref"], "continuity-retcon:" + uid())
+    old_desk.submit(old, draft["revision_ref"], {"premise": "旧线在晋升之后的试写。"}, "留在旧线", "after:" + uid())
     impact = s.inspect(p, wid, initial_receipt["snapshot_ref"])
     assert impact["qualification"] == "HISTORICAL_EDITION_REVIEW_REQUIRED"
     assert [v["ordinal"] for v in impact["current_impact"]["affected_volumes"]] == [1, 2]
@@ -333,7 +340,8 @@ def test_retcon_propagates_to_later_volumes_and_requires_fresh_evidence(kernel_e
     assert denied.value.code == "VIEW_DENIED"
     history = (LibraryWork(wid, old["branch_id"], old_reader),)
     binding = AuthorDeskBinding(wid, new["branch_id"], history_works=history)
-    allowed = McpRuntime(k, new_reader, binding).author_desk()
+    runtime = McpRuntime(k, new_reader, binding)
+    allowed = runtime.author_desk()
     assert allowed.history(topic="story.external_completion.decided")["entries"][0]["can_read_evidence"]
     raw = allowed.evidence(event["event_id"], view="original_review")
     assert raw["content"]["text"] == stdout.decode()
@@ -343,8 +351,39 @@ def test_retcon_propagates_to_later_volumes_and_requires_fresh_evidence(kernel_e
     library = LibraryBinding(wid, new["branch_id"], history)
     with TestClient(create_app(k, library_bindings={new_reader: library})) as desktop:
         assert desktop.post(path, headers=credentials, json=request_body).json() == raw
+        history_path = path.rsplit("/", 1)[0] + "/history"
+        lineage = {"scope": "CANON_LINEAGE"}
+        args = {**lineage, "topic": "release.frozen", "section": "MANUSCRIPT", "limit": 1}
+        pages = []
+        for expected in (third, second, first):
+            page = invoke_bound_tool(runtime, "nf_world_draft_history", args)
+            web = desktop.post(history_path, headers=credentials, json=args)
+            assert web.status_code == 200, web.text
+            assert web.json() == page
+            item, = page["entries"]
+            assert item["revision_ref"] == expected["release_ref"]
+            pages.append(item)
+            args["cursor"] = page["next_cursor"]
+        assert args["cursor"] is None
+        assert not pages[0].get("historical_canon")
+        assert all(item["historical_canon"] for item in pages[1:])
+        assert limited.history(topic="release.frozen", **lineage)["entries"] == pages[:1]
+        leaf = {"event_id": pages[-1]["event_id"], "scene_index": 0, **lineage}
+        assert desktop.post(path, headers=credentials, json={k: v for k, v in leaf.items() if k != "scope"}).status_code == 403
+        evidence = invoke_bound_tool(runtime, "nf_world_draft_evidence", leaf)
+        assert desktop.post(path, headers=credentials, json=leaf).json() == evidence
+        assert evidence["content"]["text"] == "北窗的雨声很轻。"
+        assert evidence["artifact_ref"] == first["release_ref"]
+        drafts = allowed.history(topic="author.draft_submitted", **lineage)["entries"]
+        saved, = [item for item in drafts if item.get("historical_canon")]
+        assert saved["revision_ref"] == draft["revision_ref"]
+        assert allowed.evidence(saved["event_id"], **lineage)["content"]["fields"]["premise"] == passage
+        plans = allowed.history(section="MANUSCRIPT", topic="narrative.scene_planned", **lineage)["entries"]
+        assert {item.get("historical_canon", False) for item in plans} == {True, False}
         k.revoke_grant(p, old_reader.grant_id)
         assert desktop.post(path, headers=credentials, json=request_body).status_code == 403
+        assert desktop.post(path, headers=credentials, json=leaf).status_code == 403
+        assert allowed.history(topic="release.frozen", **lineage)["entries"] == pages[:1]
     with pytest.raises(DomainError) as revoked:
         allowed.evidence(event["event_id"], view="original_review")
     assert revoked.value.code == "VIEW_DENIED"
