@@ -10,8 +10,16 @@ SETTING_IMPACT_TOPICS = {
     "author.setting_impact_close": ("关闭设定核对", None),
 }
 
+CONTINUITY_TOPICS = {
+    "continuity.prepared": ("登记卷间连续性候选", "candidate_ref"),
+    "continuity.reviewed": ("审阅卷间连续性", "review_ref"),
+    "continuity.published": ("采用经审阅的卷间连续性", "snapshot_ref"),
+    "canon.promoted": ("采用修订后的正史", None),
+}
+
 TOPICS = {
     **SETTING_IMPACT_TOPICS,
+    **CONTINUITY_TOPICS,
     "world.initialized": ("创建作品世界", None),
     "story.design.saved": ("保存完整故事方案", "design_ref"),
     "author.draft_submitted": ("提交作者草稿", "revision_ref"),
@@ -85,7 +93,7 @@ EDITORIAL_EVIDENCE = {
     "story.external_completion.decided": "EXTERNAL_BOOK_COMPLETION_DECISION",
 }
 MANUSCRIPT_TOPICS = {
-    *MANUSCRIPT_EVIDENCE, *CHECK_EVIDENCE, *EDITORIAL_EVIDENCE, *SETTING_IMPACT_TOPICS,
+    *MANUSCRIPT_EVIDENCE, *CHECK_EVIDENCE, *EDITORIAL_EVIDENCE, *SETTING_IMPACT_TOPICS, *CONTINUITY_TOPICS,
     "author.draft_submitted", "author.import_staged", "author.import_applied", "author.import_rebased", "author.import_withdrawn",
     "author.import_extraction_proposed", "author.import_extraction_reviewed",
     "author.publication_scheduled", "author.publication_reported",
@@ -175,6 +183,9 @@ def entry(row, grant, history_grants=None):
         detail["scene_id"] = payload["scene_id"]
     elif topic == "narrative.reconciled" and can_read_evidence(CHECK_EVIDENCE[topic], grant):
         detail["status"] = payload["status"]
+    elif topic in CONTINUITY_TOPICS:
+        detail.update({key: payload[key] for key in ("operation", "volume_count", "selection_epoch", "epoch")
+                       if key in payload})
     elif topic == "editorial.decision_recorded":
         label = EDIT_PHASE.get(payload["phase"], label)
     elif topic in {"story.completion.decided", "story.external_completion.decided"}:

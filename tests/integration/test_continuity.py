@@ -317,6 +317,14 @@ def test_retcon_propagates_to_later_volumes_and_requires_fresh_evidence(kernel_e
     old_access, new_access = (author_reader(wr["branch_id"]) for wr in (old, new))
     old_reader, new_reader = old_access["principal"], new_access["principal"]
     limited = WorldDraftService(k, new_reader, wid, new["branch_id"])
+    prepare_log = limited.history(section="MANUSCRIPT", topic="continuity.prepared")["entries"]
+    assert next(row for row in prepare_log if row["revision_ref"] == pub["candidate_ref"])["operation"] == "REVISE"
+    review_log = limited.history(section="MANUSCRIPT", topic="continuity.reviewed")["entries"]
+    assert next(row for row in review_log if row["revision_ref"] == pub["review_ref"])["decision"] == "APPROVED"
+    published_log = limited.history(section="MANUSCRIPT", topic="continuity.published")["entries"]
+    assert [row["volume_count"] for row in published_log] == [3]
+    assert published_log[0]["revision_ref"] == rewritten["snapshot_ref"]
+    assert len(limited.history(section="MANUSCRIPT", topic="canon.promoted")["entries"]) == 1
     event = next(item for item in limited.history(topic="story.external_completion.decided")["entries"]
                  if item["revision_ref"] == completion["decision_ref"])
     assert "can_read_evidence" not in event

@@ -1660,11 +1660,27 @@ window.LivePages = (() => {
     feedback(context, "改稿保留在输入框中。请与当前正文对照后提交。");
   }
 
+  function continuityHistoryDetail(entry) {
+    if (entry.topic === "canon.promoted" && Number.isInteger(entry.epoch)) {
+      return " <small>正史第 " + entry.epoch + " 版</small>";
+    }
+    if (!entry.topic.startsWith("continuity.")) return "";
+    const details = [];
+    if (entry.operation === "APPEND") details.push("追加");
+    if (entry.operation === "REVISE") details.push("修订");
+    if (Number.isInteger(entry.volume_count)) details.push(`${entry.volume_count} 卷`);
+    if (Number.isInteger(entry.selection_epoch)) details.push(`选用第 ${entry.selection_epoch} 版`);
+    if (entry.decision === "APPROVED") details.push("通过");
+    if (entry.decision === "CHANGES_REQUIRED") details.push("退回修改");
+    return details.length ? " <small>" + html(details.join(" · ")) + "</small>" : "";
+  }
+
   function drawHistory(context) {
     const { entries, next_cursor: cursor } = context.historyPage;
     const items = entries.length ? dates(entries.map((entry) => [
       html(moment(entry.created_at)), html(entry.label || entry.topic) +
       (entry.revision_ref ? ' <small class="mono">' + html(short(refId(entry.revision_ref))) + "</small>" : "") +
+      continuityHistoryDetail(entry) +
       (entry.author_draft_ref ? ' <small class="mono">来源作者稿 ' + html(short(refId(entry.author_draft_ref))) + "</small>" : "") +
       (entry.batch_id && entry.total != null ? ' <small>' + html(`${entry.next_index} / ${entry.total} 场 · 批次 ${short(entry.batch_id)}`) + "</small>" : "") +
       (entry.scene_count != null ? " <small>" + html(`${entry.scene_count} 场 · 批次 ${entry.batch_id}`) + "</small>" : "") +

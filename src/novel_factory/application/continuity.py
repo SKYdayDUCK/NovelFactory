@@ -215,6 +215,10 @@ class ContinuityService:
             ref = self.kernel._blob(candidate)
             self.kernel._register_artifact(repo, ref, wr["work_id"], candidate, "CONTINUITY_CANDIDATE", principal.principal_id)
             self.kernel._receipt(repo, principal, wr, "CONTINUITY_PREPARE", key, request, ref)
+            repo.outbox("continuity.prepared", "series", request["series_id"],
+                        {"world_ref": wr, "candidate_ref": ref, "operation": request["operation"],
+                         "volume_count": len(request["ordered_release_refs"])},
+                        "continuity-prepare:" + ref["artifact_revision_id"])
         return ref
 
     def read_candidate(self, principal, work_id, candidate_ref, idempotency_key):
@@ -308,6 +312,11 @@ class ContinuityService:
             ref = self.kernel._blob(review)
             self.kernel._register_artifact(repo, ref, work_id, review, "CONTINUITY_REVIEW", principal.principal_id)
             self.kernel._receipt(repo, principal, wr, "CONTINUITY_REVIEW", request["idempotency_key"], request, ref)
+            repo.outbox("continuity.reviewed", "series", candidate["request"]["series_id"],
+                        {"world_ref": wr, "review_ref": ref, "candidate_ref": request["candidate_ref"],
+                         "decision": request["decision"],
+                         "volume_count": len(candidate["request"]["ordered_release_refs"])},
+                        "continuity-review:" + ref["artifact_revision_id"])
             from .rolling_publication import record_continuity
             record_continuity(self.kernel, repo, candidate, ref)
             if request["decision"] == "APPROVED":
@@ -387,7 +396,8 @@ class ContinuityService:
             result = {"snapshot_ref": ref, "selection_epoch": epoch, "world_ref": wr,
                       "world_effects_applied": 0, "external_delivery": "NOT_REQUESTED"}
             self.kernel._receipt(repo, principal, wr, "CONTINUITY_PUBLISH", request["idempotency_key"], request, result)
-            repo.outbox("continuity.published", "series", body["series_id"], result,
+            repo.outbox("continuity.published", "series", body["series_id"],
+                        {**result, "operation": body["operation"], "volume_count": len(releases)},
                         "continuity:" + ref["artifact_revision_id"])
             if fault:
                 fault("before_commit")
