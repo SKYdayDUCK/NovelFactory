@@ -1718,7 +1718,12 @@ window.LivePages = (() => {
         " " + click("查阅依据", "evidence", entry.event_id, "link") : "") +
       (entry.source_draft_ref ? " " + click("查阅转入原稿", "evidence-source", entry.event_id, "link") : ""),
     ])) : textPanel("此页没有可显示的生产记录。");
-    const scopeNote = context.branchOnlyHistory ? textPanel("当前服务提供本分支日志。") : "";
+    const scopeNote = context.branchOnlyHistory ? textPanel("当前服务提供本分支日志。新版服务提供卷间审阅原件。") : "";
+    if (context.branchOnlyHistory) {
+      for (const option of context.root.querySelectorAll(
+        '[data-live-history-filter] option[value="continuity.reviewed"], [data-live-history-filter] option[value="continuity.published"]'
+      )) option.disabled = true;
+    }
     content(context, "history", scopeNote + items + pageButtons("history", cursor, context.historyTrail));
   }
   function historyFocused(context) {
