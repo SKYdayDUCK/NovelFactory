@@ -135,6 +135,8 @@ constexpr std::pair<std::string_view, std::wstring_view> serviceRoutes[] = {
     {"world.atlas_neighbors", L"/world-draft/atlas_neighbors"},
     {"world.history", L"/world-draft/history"}, {"world.evidence", L"/world-draft/evidence"},
     {"world.workflow", L"/world-draft/workflow"}, {"world.compare", L"/world-draft/compare"},
+    {"world.genreRead", L"/world-draft/genre_read"}, {"world.genrePreview", L"/world-draft/genre_preview"},
+    {"world.genreApply", L"/world-draft/genre_apply"},
     {"world.submit", L"/world-draft/submit"}, {"world.planPreview", L"/world-draft/plan_preview"},
     {"world.planSubmit", L"/world-draft/plan_submit"},
     {"world.importPreview", L"/world-draft/import_preview"},

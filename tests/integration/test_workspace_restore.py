@@ -10,6 +10,7 @@ from novel_factory.application.kernel import Kernel
 from novel_factory.application.world_drafts import FULL_STORY, WorldDraftService
 from novel_factory.application.workspace_restore import WorkspaceSelectionRestore
 from novel_factory.domain.errors import DomainError
+from novel_factory.domain.genre_profiles import empty_profile
 from novel_factory.fixtures import load_fixture
 from novel_factory.infrastructure.database import Database
 from novel_factory.infrastructure.objects import ObjectStore
@@ -28,16 +29,24 @@ def test_series_recovery_includes_pinned_settings_and_excludes_unselected_data(k
     )["principal"] for fixture in (consumer, other)]
     scene, absent_scene = str(uuid4()), str(uuid4())
     text_to_recover = "风吹过通往桥下的旧路。"
+    profiles = {}
 
     for world, user, identifier, content in (
         (current, editors[0], scene, text_to_recover),
         (unrelated, editors[1], absent_scene, "这段文字只属于另一部作品。"),
     ):
-        WorldDraftService(kernel, user, world["work_id"], world["branch_id"]).submit(
+        desk = WorldDraftService(kernel, user, world["work_id"], world["branch_id"])
+        desk.submit(
             world, None, {"scene_text": content, "placement": {
                 "volume": 1, "chapter": 1, "position": 1, "title": "独立一章",
             }}, "选择恢复", str(uuid4()), scene_id=identifier,
         )
+        genre_input = {"world_ref": world, "expected_ref": None, "change": {"kind": "edit",
+            "classification": {**empty_profile()["classification"], "primary": "悬疑"},
+            "templates": [{"template_id": "mystery", "version": 1}]}}
+        preview = desk.genre_preview(**genre_input)
+        profiles[world["work_id"]] = desk.genre_apply(**genre_input, preview_sha256=preview["preview_sha256"],
+                                                       idempotency_key=str(uuid4()))
     universe, parent, series, other_series, setting, version = (str(uuid4()) for _ in range(6))
     reference = kernel.put_artifact(provider["principal"], origin["work_id"],
                                     {"content": "桥上通行须登记。"}, "TEXT")
@@ -113,10 +122,14 @@ def test_series_recovery_includes_pinned_settings_and_excludes_unselected_data(k
             author = WorldDraftService(restored, editors[0], current["work_id"], current["branch_id"])
             assert author.read(scene_id=scene)["draft"]["fields"]["scene_text"] == text_to_recover
             assert any(row["topic"] == "author.draft_submitted" for row in author.history()["entries"])
+            profile = profiles[current["work_id"]]
+            assert author.genre_read()["revision_ref"] == profile["revision_ref"]
+            assert author.evidence(event_id=profile["event_id"])["content"]["profile"] == profile["profile"]
             with restored_db.uow(write=False) as repo:
                 assert not repo.one("works", {"work_id": unrelated["work_id"]})
                 assert not repo.one("library_series", {"series_id": other_series})
                 assert not repo.one("author_scene_drafts", {"scene_id": absent_scene})
+                assert not repo.one("outbox", {"outbox_id": profiles[unrelated["work_id"]]["event_id"]})
                 assert repo.one("library_setting_versions", {"setting_version_id": version})["dossier_ref"] == reference
                 assert repo.one("outbox", {"dedupe_key": "selected-setting-receipt"})
                 assert not repo.one("outbox", {"dedupe_key": "unrelated-library-receipt"})

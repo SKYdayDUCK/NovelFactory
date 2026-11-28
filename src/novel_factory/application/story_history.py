@@ -28,6 +28,7 @@ TOPICS = {
     "world.initialized": ("创建作品世界", None),
     "story.design.saved": ("保存完整故事方案", "design_ref"),
     "author.draft_submitted": ("提交作者草稿", "revision_ref"),
+    "author.genre_profile_saved": ("保存作品类型配置", "profile_ref"),
     "author.import_staged": ("准备旧稿批次", None),
     "author.import_applied": ("提交旧稿分批", None),
     "author.import_rebased": ("核对旧稿剩余场次的世界版本", None),
@@ -97,6 +98,7 @@ EDITORIAL_EVIDENCE = {
     "story.external_completion.assigned": "EXTERNAL_BOOK_COMPLETION_ASSIGNMENT",
     "story.external_completion.decided": "EXTERNAL_BOOK_COMPLETION_DECISION",
 }
+GENRE_PROFILE_KIND = "AUTHOR_GENRE_PROFILE"
 MANUSCRIPT_TOPICS = {
     *PLANNING_EVIDENCE, *MANUSCRIPT_EVIDENCE, *CHECK_EVIDENCE, *EDITORIAL_EVIDENCE,
     *SETTING_IMPACT_TOPICS, *CONTINUITY_TOPICS,
@@ -115,6 +117,8 @@ WORLD_EVIDENCE = {"WORLD_DOSSIER", "DOSSIER_REVIEW", "RELEASE_RECORD", "WRITING_
 def evidence_kind(topic, payload):
     if topic == "author.draft_submitted":
         return "AUTHOR_SCENE_DRAFT" if payload.get("scene_id") else "AUTHOR_WORLD_DRAFT"
+    if topic == "author.genre_profile_saved":
+        return GENRE_PROFILE_KIND
     if topic == "author.branch_scene_adopted":
         return "AUTHOR_SCENE_DRAFT"
     if topic == "planning.candidate" and payload.get("kind") in PLAN_LABELS:
@@ -132,7 +136,7 @@ def can_read_evidence(kind, grant, payload=None, history_grants=None):
             through is not None and point_key(through) > point_key(historical["max_story_time"])
         ):
             return False
-    if kind in {"AUTHOR_SCENE_DRAFT", "AUTHOR_WORLD_DRAFT"}:
+    if kind in {"AUTHOR_SCENE_DRAFT", "AUTHOR_WORLD_DRAFT", GENRE_PROFILE_KIND}:
         return "READ" in grant["capabilities"] and "PLAN" in grant["planes"]
     if kind in CONTINUITY_EVIDENCE.values():
         return ("PLAN_READ" in grant["capabilities"] and {"PLAN", "WORLD"} <= set(grant["planes"])
@@ -156,7 +160,9 @@ def entry(row, grant, history_grants=None):
     topic = row["topic"]
     label, ref_key = TOPICS[topic]
     detail = {}
-    if topic == "author.draft_submitted":
+    if topic == "author.genre_profile_saved" and payload["restored"]:
+        label = "回滚作品类型配置"
+    elif topic == "author.draft_submitted":
         detail = {
             key: payload[key]
             for key in ("scene_id", "revision_number", "role", "findings", "checked", "import_source")

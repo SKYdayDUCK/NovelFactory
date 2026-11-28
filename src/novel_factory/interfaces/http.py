@@ -384,7 +384,7 @@ def create_app(kernel, *, query_service=None, settings: HttpSettings | None = No
         mutating = {"submit", "plan_submit", "import_stage", "import_apply", "import_rebase", "import_withdraw",
                     "import_extractions_submit", "import_extraction_review", "checkpoint_save",
                     "publication_schedule", "publication_record", "replace_apply", "replace_undo", "structure_apply",
-                    "bookmark_save", "bookmark_remove"}
+                    "bookmark_save", "bookmark_remove", "genre_apply"}
         return await execute(request, "write" if action in mutating else "query", operation)
 
     @app.post("/api/v1/works/{work_id}/branches/{branch_id}/world-draft/{action}")

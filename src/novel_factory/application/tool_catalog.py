@@ -2,6 +2,7 @@
 from jsonschema import Draft202012Validator, FormatChecker
 
 from novel_factory.domain.creative_review import RUBRICS
+from novel_factory.domain.genre_profiles import AXES as _GENRE_AXES
 
 from .external_story_completion import MAX_REPORT_BASE64_CHARS
 from .prompt_schema import inline_schema as _inline_schema
@@ -427,9 +428,45 @@ _TOOLS["nf_world_draft_publication_record"] = ("Record a supplied external publi
                   format=_publication_format, export_sha256={"type": "string", "pattern": "^[0-9a-f]{64}$"},
                   idempotency_key=_KEY))
 
+_genre_label = {**_draft_name, "pattern": r"^(?=[^\r\n]*\S)[^\r\n]+$", "maxLength": 48}
+_genre_labels = {"type": "array", "maxItems": 12, "uniqueItems": True, "items": _genre_label}
+_genre_key = r"^[a-z][a-z0-9_]{0,39}$"
+_genre_field_ids = {"type": "array", "maxItems": 40, "uniqueItems": True,
+                    "items": {"type": "string", "pattern": _genre_key}}
+
+
+def _genre_fields(value):
+    return {"type": "object", "maxProperties": 40, "propertyNames": {"pattern": _genre_key},
+            "additionalProperties": value}
+
+
+_genre_ref = object_schema(template_id={"type": "string", "pattern": _genre_key},
+                           version={"type": "integer", "minimum": 1})
+_genre_change = {"oneOf": [
+    object_schema(optional=("custom_fields", "choices", "values", "detach", "remove"),
+                  kind={"const": "edit"},
+                  classification=object_schema(primary={"anyOf": [_genre_label, {"type": "null"}]},
+                                               **{axis: _genre_labels for axis in _GENRE_AXES}),
+                  templates={"type": "array", "maxItems": 8, "items": _genre_ref},
+                  custom_fields=_genre_fields(_genre_label), choices=_genre_fields({"type": "string", "pattern": _genre_key}),
+                  values=_genre_fields({**_section, "minLength": 0, "maxLength": 1000}),
+                  detach=_genre_field_ids, remove=_genre_field_ids),
+    object_schema(kind={"const": "restore"}, revision_ref=_draft_ref),
+]}
+_genre_input = {"world_ref": _WORLD, "expected_ref": _draft_ref, "change": _genre_change}
+_TOOLS["nf_world_draft_genre_read"] = ("Read the branch's genre classification, immutable configuration, and template registry.",
+    object_schema(optional=("revision_ref",), revision_ref=_ARTIFACT))
+_TOOLS["nf_world_draft_genre_preview"] = ("Preview template composition, field conflicts, custom fields, or a historical rollback.",
+    object_schema(**_genre_input))
+_TOOLS["nf_world_draft_genre_apply"] = ("Apply a checked genre configuration and preserve earlier versions for rollback.",
+    object_schema(**_genre_input, preview_sha256={"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                  idempotency_key={**_KEY, **_draft_text}))
+
 AUTHOR_DRAFT_OPERATIONS = {
     "nf_world_draft_read": "read", "nf_world_draft_submit": "submit",
     "nf_world_draft_activity": "activity",
+    "nf_world_draft_genre_read": "genre_read", "nf_world_draft_genre_preview": "genre_preview",
+    "nf_world_draft_genre_apply": "genre_apply",
     "nf_world_draft_workflow": "workflow",
     "nf_world_draft_history": "history",
     "nf_world_draft_evidence": "evidence",

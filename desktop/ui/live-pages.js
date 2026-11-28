@@ -56,6 +56,8 @@ window.LivePages = (() => {
     RELEASE_SELECTION_CONFLICT: "定稿或终审清单已有变化。请核对现行版本。",
     READING_COVERAGE_INCOMPLETE: "审读报告须逐场提供阅读依据。",
     INVALID_EVIDENCE: "审读报告所引的原文或来源与清单不符。",
+    GENRE_PROFILE_CONFLICT: "作品类型已有新版本。请重新读取后核对。",
+    GENRE_FIELD_CONFLICT: "请先为冲突字段选择来源，或给同名字段改名。",
   };
   const pendingEdits = new Map();
   const pendingNotes = new Map();
@@ -127,7 +129,7 @@ window.LivePages = (() => {
         slot("stats") +
         grid(
           panel("生产阶段", slot("stages")) +
-          panel("世界线概览", slot("world"), btn("打开世界线 ↗", "world", "link")) +
+          panel("世界线概览", slot("world"), btn("打开世界线 ↗", "world", "link")) + genrePanel() +
           panel("章节与场景", slot("scenes"), btn("打开稿件 ↗", "manuscript", "link")),
           panel("当前阻塞", slot("blockers")) + panel("最近活动", slot("history") + slot("evidence", "")),
         );
@@ -170,6 +172,173 @@ window.LivePages = (() => {
     return '<details class="in"><summary>恢复当前分支调度</summary><form data-live-resume>' +
       '<label>调度凭据<input name="token" type="password" minlength="16" maxlength="256" autocomplete="off" required></label>' +
       toolbar('<button class="primary" type="submit">确认恢复</button>') + '</form>' + slot("resume-result", "仅执行当前作品分支的调度恢复。") + '</details>';
+  }
+
+  const genreAxes = { primary: "主类型", secondary: "次类型", subgenres: "子类型", forms: "叙事形式",
+    media: "媒介", audiences: "目标读者", styles: "风格", content_notes: "内容提醒" };
+
+  function genrePanel() {
+    return window.NovelHost?.current() ? panel("作品类型", toolbar(click("读取类型配置", "genre-read")) +
+      slot("genre", "")) : "";
+  }
+
+  async function readGenre(context) {
+    const base = await ask("world.genreRead", {});
+    if (!active(context)) return;
+    context.genre = { base, custom: {}, choices: {}, history: new Map(), cursor: null };
+    const { profile, templates } = base;
+    const classified = Object.entries(genreAxes).map(([key, label]) => [label, [profile.classification[key]].flat().filter(Boolean).join("、") || "—"]);
+    const grouped = Object.groupBy(templates, (item) => item.template_id);
+    const selected = new Map(profile.templates.map((item) => [item.template_id, item.version]));
+    const axes = Object.entries(genreAxes).map(([key, label]) => {
+      const value = profile.classification[key];
+      const control = key === "primary" ? `<input name="${key}" value="${html(value)}" maxlength="48">` :
+        `<textarea name="${key}" rows="1" maxlength="587">${html(value.join("\n"))}</textarea>`;
+      return `<label>${label}${control}</label>`;
+    }).join("");
+    const templateFields = Object.entries(grouped).map(([id, versions]) =>
+      `<label>${html(versions[0].title)}<select data-genre-template="${html(id)}"><option value="">未选用</option>` +
+      versions.map(({ version }) => `<option value="${version}"${selected.get(id) === version ? " selected" : ""}>v${version}</option>`).join("") +
+      "</select></label>").join("");
+    const edit = base.can_submit ? `<details class="in"><summary>编辑分类和组合模板</summary>
+      <form data-live-genre-form>${textPanel("各分类中每行填写一项。")}<div class="section">${axes}</div>
+        <fieldset class="section"><legend>采用的模板版本</legend>${templateFields}</fieldset>
+        ${slot("genre-fields", "")}
+        <label>新自定义字段名称<input name="custom_label" maxlength="48"></label>
+        ${toolbar(click("添加字段", "genre-add") + '<button type="submit">预览差异</button>')}
+      </form>
+      ${toolbar(click("读取版本历史", "genre-history"))}
+      <label>回滚到旧配置<select data-genre-history><option value="">请选择版本</option>
+        ${base.current_ref ? '<option value="initial">首次配置前</option>' : ""}</select></label>
+      ${toolbar(click("预览回滚", "genre-restore"))}</details>` : "";
+    content(context, "genre", detailRows(classified) + genreChecks(base, profile) +
+      (!base.can_submit ? prose(Object.values(profile.fields).map((field) => `${field.label}　${field.value}`).join("\n")) : "") +
+      edit + slot("genre-preview", ""));
+    if (base.can_submit) drawGenreFields(context, profile);
+  }
+
+  function genreChecks(base, profile) {
+    const active = base.templates.filter((template) => profile.templates.some((ref) =>
+      ref.template_id === template.template_id && ref.version === template.version));
+    return active.length ? `<details class="in"><summary>采用的模板与核查清单</summary>${active.map((template) =>
+      `<h4>${html(template.title)} · v${template.version}</h4><ul>${template.checks.map((check) =>
+        `<li>${html(check)}</li>`).join("")}</ul>`).join("")}</details>` : "";
+  }
+
+  function drawGenreFields(context, profile, change = {}) {
+    const { base, custom } = context.genre;
+    const added = Object.fromEntries(Object.entries(custom).map(([key, label]) => [key, { label, value: "" }]));
+    const fields = { ...base.profile.fields, ...added, ...profile.fields };
+    content(context, "genre-fields", Object.entries(fields).map(([key, field]) => {
+      const original = base.profile.fields[key];
+      const toggle = original ? original.source ? "detach" : "remove" : "";
+      const label = toggle === "detach" ? "与模板脱钩" : "移除自定义字段";
+      const customName = !field.source ? `<label>自定义字段名称
+        <input data-genre-custom-label="${html(key)}" maxlength="48" value="${html(change.custom_fields?.[key] ?? field.label)}"></label>` : "";
+      return `<section class="section">${customName}<label>${html(field.label)}
+        <textarea data-genre-value="${html(key)}" rows="2" maxlength="1000">\n${html(change.values?.[key] ?? field.value)}</textarea></label>
+        ${field.prompt ? `<div class="compact">${html(field.prompt)}</div>` : ""}
+        ${toggle ? `<label><input type="checkbox" data-genre-${toggle}="${html(key)}"${change[toggle]?.includes(key) ? " checked" : ""}>${label}</label>` : ""}
+        ${Object.hasOwn(custom, key) ? click("取消添加", "genre-remove-custom", key, "link") : ""}</section>`;
+    }).join(""));
+  }
+
+  function genreChange(context) {
+    const { base, custom } = context.genre;
+    const form = context.root.querySelector("[data-live-genre-form]");
+    const classification = Object.fromEntries(Object.keys(genreAxes).map((key) => [key, key === "primary" ?
+      form.elements[key].value.trim() || null : [...new Set(form.elements[key].value.split("\n").map((value) => value.trim()).filter(Boolean))]]));
+    const templateValues = new Map([...form.querySelectorAll("[data-genre-template]")].filter((select) => select.value)
+      .map((select) => [select.dataset.genreTemplate, Number(select.value)]));
+    const order = new Set([...base.profile.templates.map((ref) => ref.template_id), ...templateValues.keys()]);
+    const templates = [...order].filter((id) => templateValues.has(id))
+      .map((template_id) => ({ template_id, version: templateValues.get(template_id) }));
+    const choices = { ...context.genre.choices };
+    for (const select of context.root.querySelectorAll("[data-genre-choice]")) {
+      if (select.value) choices[select.dataset.genreChoice] = select.value;
+      else delete choices[select.dataset.genreChoice];
+    }
+    const checked = (action) => [...form.querySelectorAll(`[data-genre-${action}]:checked`)].map((item) => item.getAttribute(`data-genre-${action}`));
+    const remove = checked("remove");
+    const values = Object.fromEntries([...form.querySelectorAll("[data-genre-value]")].map((item) => [item.dataset.genreValue, item.value])
+      .filter(([key, value]) => !remove.includes(key) && value !== inputText(base.profile.fields[key]?.value)));
+    const detach = checked("detach");
+    const custom_fields = Object.fromEntries([...form.querySelectorAll("[data-genre-custom-label]")]
+      .map((item) => [item.dataset.genreCustomLabel, item.value.trim()]).filter(([key, label]) =>
+        !remove.includes(key) && (Object.hasOwn(custom, key) || label !== base.profile.fields[key]?.label) &&
+        (!base.profile.fields[key]?.source || detach.includes(key))));
+    return { kind: "edit", classification, templates, custom_fields, choices, values, detach, remove };
+  }
+
+  async function previewGenre(context, change) {
+    const { base } = context.genre;
+    const input = { world_ref: base.world_ref, expected_ref: base.current_ref, change };
+    const preview = await ask("world.genrePreview", input);
+    if (!active(context)) return;
+    const conflicts = Object.entries(preview.conflicts);
+    const pendingFields = Object.fromEntries(conflicts.map(([key, options]) => [key, {
+      label: options.map((item) => item.label).join(" / "), source: options[0].source,
+      value: base.profile.fields[key]?.value || "", prompt: "",
+    }]));
+    const display = { ...preview.profile, fields: { ...preview.profile.fields, ...pendingFields } };
+    context.genre.preview = { input, hash: preview.preview_sha256, profile: display };
+    if (change.kind === "edit") {
+      context.genre.choices = change.choices;
+      drawGenreFields(context, display, change);
+    }
+    const blocked = conflicts.length || preview.label_conflicts.length;
+    const conflictFields = conflicts.map(([key, fields]) => `<label>选择字段来源<select data-genre-choice="${html(key)}">
+      <option value="">请选择</option>${fields.map((field) => {
+        const source = base.templates.find((item) => item.template_id === field.source.template_id && item.version === field.source.version);
+        return `<option value="${html(source.template_id)}">${html(source.title)} v${source.version} · ${html(field.label)}</option>`;
+      }).join("")}</select></label>`).join("");
+    const duplicateLabels = preview.label_conflicts.map((group) =>
+      textPanel("字段同名　" + group.map((item) => item.label).join("、") + "。请修改自定义字段的名称。")).join("");
+    const resultFields = preview.changes.fields.map(({ before, after }) => [before?.label || after?.label,
+      (!before ? "新增" : !after ? "移除" : before.source && !after.source ? "转为自定义" : "调整") +
+      (before && after && before.label !== after.label ? " · " + after.label : "")]);
+    const changes = Object.values(preview.changes).some((value) => Array.isArray(value) ? value.length : value);
+    const labels = preview.changes.classification.map((key) => genreAxes[key]);
+    content(context, "genre-preview", '<section class="in"><h4>版本差异</h4>' +
+      (preview.changes.templates ? textPanel("模板版本组合将更新。") : "") +
+      (labels.length ? textPanel("调整分类维度　" + labels.join("、")) : "") + detailRows(resultFields) +
+      conflictFields + duplicateLabels + genreChecks(base, preview.profile) +
+      (blocked ? textPanel("解决冲突后重新预览。") : changes ?
+        toolbar(click(change.kind === "restore" ? "确认回滚" : "保存配置", "genre-apply", "", "primary")) : textPanel("当前配置没有变化。")) + "</section>");
+    if (!blocked && change.kind === "edit") context.genre.formSignature = JSON.stringify(genreChange(context));
+  }
+
+  async function genreHistory(context) {
+    const state = context.genre;
+    if (!state) return;
+    const { entries, next_cursor } = await ask("world.history", { topic: "author.genre_profile_saved", limit: 25,
+      ...(state.cursor ? { cursor: state.cursor } : {}) });
+    if (!active(context)) return;
+    const select = context.root.querySelector("[data-genre-history]");
+    for (const entry of entries) {
+      const id = refId(entry.revision_ref);
+      if (!id || id === refId(state.base.current_ref) || state.history.has(id)) continue;
+      state.history.set(id, entry.revision_ref);
+      select.add(new Option(`${moment(entry.created_at)} · ${short(id)}`, id));
+    }
+    state.cursor = next_cursor;
+    context.root.querySelector('[data-live-action="genre-history"]').textContent = next_cursor ? "读取下一页" : "刷新版本历史";
+    if (!state.history.size) feedback(context, "暂无早期类型配置。");
+  }
+
+  async function applyGenre(context) {
+    const { preview, formSignature } = context.genre;
+    const { input, hash } = preview;
+    if (input.change.kind === "edit" && formSignature !== JSON.stringify(genreChange(context))) {
+      throw Error("表单已修改，请重新预览。");
+    }
+    if (input.change.kind === "restore" && (refId(input.change.revision_ref) || "initial") !==
+        context.root.querySelector("[data-genre-history]").value) throw Error("回滚目标已修改，请重新预览。");
+    const args = { ...input, preview_sha256: hash };
+    await ask("world.genreApply", { ...args, idempotency_key: actionRequestKey(context, args) });
+    await readGenre(context);
+    feedback(context, input.change.kind === "restore" ? "已回滚模板配置，并保留作者字段。" : "作品类型配置已保存。");
+    await readHistory(context);
   }
 
   const completionTopics = {
@@ -2288,6 +2457,34 @@ window.LivePages = (() => {
     const { scene, historyPage, scenePage, evidence } = context;
     switch (action) {
       case "refresh": return initial(context);
+      case "genre-read": return readGenre(context);
+      case "genre-history": return genreHistory(context);
+      case "genre-restore": {
+        const selection = context.root.querySelector("[data-genre-history]").value;
+        const ref = selection === "initial" ? null : context.genre.history.get(selection);
+        if (ref === undefined) throw Error("请选择需要恢复的旧配置。");
+        return previewGenre(context, { kind: "restore", revision_ref: ref });
+      }
+      case "genre-apply": return applyGenre(context);
+      case "genre-add": case "genre-remove-custom": {
+        const change = genreChange(context);
+        if (action === "genre-add") {
+          const input = context.root.querySelector('[name="custom_label"]');
+          const label = input.value.trim();
+          if (!label) throw Error("请填写字段名称。");
+          const id = "custom_" + crypto.randomUUID().replaceAll("-", "").slice(0, 16);
+          context.genre.custom[id] = label;
+          input.value = "";
+        } else {
+          delete context.genre.custom[key];
+          delete change.values[key];
+        }
+        const profile = context.genre.preview?.profile || context.genre.base.profile;
+        const fields = { ...profile.fields };
+        if (action === "genre-remove-custom") delete fields[key];
+        drawGenreFields(context, { ...profile, fields }, change);
+        return;
+      }
       case "completion-load": {
         const button = context.root.querySelector(`[data-live-action="completion-load"][data-live-key="${key}"]`);
         return loadCompletionChoices(context, key, button.dataset.next === "yes");
@@ -2390,14 +2587,17 @@ window.LivePages = (() => {
     context.busy = true;
     context.root.setAttribute("aria-busy", "true");
     const form = context.root.querySelector("[data-live-scene-form]");
+    const genre = context.root.querySelector('[data-live-slot="genre"]');
     const previousFocus = document.activeElement;
     if (form) form.inert = true;
+    if (genre) genre.inert = true;
     feedback(context, "");
     try {
       await task();
     } catch (error) {
       feedback(context, errorText(error));
     } finally {
+      if (genre) genre.inert = false;
       if (form) {
         form.inert = false;
         if (form.isConnected && form.contains(previousFocus) && document.activeElement === document.body) {
@@ -2495,6 +2695,10 @@ window.LivePages = (() => {
       worldInputs(context, form);
     });
     root.addEventListener("submit", (event) => {
+      if (event.target.matches("[data-live-genre-form]")) {
+        event.preventDefault();
+        void busy(context, () => previewGenre(context, genreChange(context)));
+      }
       if (event.target.matches("[data-live-completion-prepare], [data-live-completion-decide]")) {
         event.preventDefault();
         const form = event.target;

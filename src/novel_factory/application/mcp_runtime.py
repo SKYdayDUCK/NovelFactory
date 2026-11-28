@@ -72,6 +72,7 @@ class McpRuntime:
                 capabilities = grant["capabilities"]
                 planes = set(grant["planes"])
                 required = {"submit": "ARTIFACT_WRITE", "evidence": "PLAN_READ",
+                            "genre_apply": "ARTIFACT_WRITE",
                             "plan_preview": "PLAN_READ", "plan_submit": "ARTIFACT_WRITE",
                             "import_stage": "ARTIFACT_WRITE", "import_apply": "ARTIFACT_WRITE",
                             "import_rebase": "ARTIFACT_WRITE", "import_withdraw": "ARTIFACT_WRITE",

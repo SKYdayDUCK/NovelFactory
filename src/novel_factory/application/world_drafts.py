@@ -7,6 +7,7 @@ from novel_factory.application.audit_log import LogService
 from novel_factory.application.author_atlas import AuthorAtlas
 from novel_factory.application.author_bookmarks import AuthorBookmarks
 from novel_factory.application.author_checkpoints import AuthorCheckpoints
+from novel_factory.application.author_genres import AuthorGenres
 from novel_factory.application.author_import import AuthorImport
 from novel_factory.application.author_publication import AuthorPublication
 from novel_factory.application.author_replacements import AuthorReplacements
@@ -151,6 +152,15 @@ class WorldDraftService:
     def workflow(self):
         from novel_factory.application.author_workflow import author_workflow_status
         return author_workflow_status(self)
+
+    def genre_read(self, **args):
+        return AuthorGenres(self).read(**args)
+
+    def genre_preview(self, **args):
+        return AuthorGenres(self).preview(**args)
+
+    def genre_apply(self, **args):
+        return AuthorGenres(self).apply(**args)
 
     def _history_grants(self, repo, sources):
         scopes = {scope: self.history_scopes[scope] for scope in sources & self.history_scopes.keys()}
