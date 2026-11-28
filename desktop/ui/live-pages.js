@@ -142,6 +142,7 @@ window.LivePages = (() => {
             '<option value="planning.selected">卷纲采纳</option><option value="narrative.scene_planned">章场规划</option>' +
             '<option value="author.draft_submitted">稿件修订</option><option value="author.branch_scene_adopted">分支转稿</option>' +
             '<option value="narrative.accepted">采纳正文</option><option value="editorial.review_submitted">审稿报告</option>' +
+            '<option value="continuity.reviewed">卷间审阅</option><option value="continuity.published">卷间采纳</option>' +
             '<option value="release.frozen">冻结定稿</option><option value="story.external_completion.decided">全书独审判定</option>' +
             '</select></label>') + slot("history") + slot("evidence", "")) +
           publicationPanel(),
@@ -1837,7 +1838,20 @@ window.LivePages = (() => {
       body = detailRows([["原稿保存版本", item.world_ref.world_revision_id], ["提交说明", item.reason]]) +
         historyDraftBody(item.fields, item.annotations, data.kind === "AUTHOR_SCENE_DRAFT");
     } else if (typeof item.text === "string") {
-      body = prose(item.text) + (view === "original_review" ? click("返回判定记录", "evidence-index", "", "link") : "");
+      const returnLabel = data.kind.startsWith("CONTINUITY_") ? "返回审阅记录" : "返回判定记录";
+      body = prose(item.text) + (view === "original_review" ? click(returnLabel, "evidence-index", "", "link") : "");
+    } else if (data.kind.startsWith("CONTINUITY_")) {
+      const details = [["引用定稿卷", item.release_refs.length], ["条目数", item.total_items],
+        ["候选版本", refId(item.candidate_ref)]];
+      if (item.decision) details.push(["独立审阅", item.decision === "APPROVED" ? "通过" : "退回修改"],
+        ["交付原文章场数", item.read_scene_count], ["阅读记录", refId(item.reading_ref)]);
+      if (item.selection_epoch) details.push(["选用代次", item.selection_epoch]);
+      body = detailRows(details) + (item.reason || item.revision_reason ? prose(item.reason || item.revision_reason) : "") +
+        (item.original_review_ref ? click("查阅原始评审回复", "evidence-original", "", "link") : "") +
+        item.items.map((continuity) => "<details><summary>第 " + html(continuity.volume_ordinal) + " 卷 · " +
+          (continuity.evidence_status === "HISTORICAL_SOURCE_ONLY" ? "仅作历史来源 · " : "") +
+          html(continuity.interpretation) + "</summary>" +
+          prose(asText({ 原文依据: continuity.source_texts, 世界记录: continuity.source_events })) + "</details>").join("");
     } else if (data.kind === "EXTERNAL_BOOK_COMPLETION_ASSIGNMENT") {
       body = detailRows([["定稿卷数", item.volumes.length], ["审读章场数", item.scene_count],
         ["整书版本校验值", item.edition_sha256]]);

@@ -491,6 +491,18 @@ class KernelRepository:
         )).mappings().one_or_none()
         return dict(row) if row is not None else None
 
+    def continuity_original_is_linked(self, work_id, creator, ref, legacy_prefix):
+        artifacts = self.tables["artifacts"].c
+        request = artifacts.payload["request"]
+        review = select(artifacts.artifact_revision_id).where(
+            artifacts.work_id == work_id,
+            artifacts.kind == "CONTINUITY_REVIEW",
+            artifacts.created_by == creator,
+            or_(request["original_review_ref"] == ref,
+                request["reason"].astext.endswith(legacy_prefix + ref["artifact_revision_id"])),
+        )
+        return self.conn.scalar(select(review.exists()))
+
     def author_history_page(self, work_id, branch_id, topics, cursor, limit, *,
                             scene_drafts_only=False, prior_cuts=None):
         outbox = self.tables["outbox"].c

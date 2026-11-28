@@ -83,6 +83,23 @@ class ContinuityService:
                 "INVALID_ARGUMENT", "One series edition cannot contain two versions of the same volume")
         return releases
 
+    def _retired_release_ordinals(self, repo, request, retired, wid):
+        wanted = set(retired)
+        ordinals = {}
+        prior_ref = request["expected_prior_ref"]
+        while prior_ref and wanted:
+            prior = self._snapshot(repo, prior_ref, wid)["request"]
+            require(prior["series_id"] == request["series_id"], "INVALID_EVIDENCE",
+                    "Retired source appears outside the reviewed series")
+            for ordinal, ref in enumerate(prior["ordered_release_refs"], 1):
+                identifier = ref["artifact_revision_id"]
+                if identifier in wanted and retired[identifier] == ref:
+                    ordinals[identifier] = ordinal
+                    wanted.remove(identifier)
+            prior_ref = prior["expected_prior_ref"]
+        require(not wanted, "INVALID_EVIDENCE", "A retired frozen source lacks its reviewed volume position")
+        return ordinals
+
     def _impact(self, repo, principal, snapshot, target_wr, proposed_refs=None):
         target = self.kernel.revision(repo, target_wr)
         if snapshot is None:
@@ -163,7 +180,8 @@ class ContinuityService:
                     previous["request"]["ordered_release_refs"], wid), 1):
                 allowed_texts.setdefault(release["release_ref"]["artifact_revision_id"],
                     (index, release["release_ref"], release["manifest"]["ordered_artifacts"]))
-        prior_ids = {entry["entry_id"] for entry in previous["request"]["entries"]} if previous else set()
+        prior_entries = {entry["entry_id"]: entry for entry in previous["request"]["entries"]} if previous else {}
+        retired_sources = {}
         for entry in request["entries"]:
             require(set(entry["entity_ids"]) <= revision["snapshot"]["entities"].keys(),
                     "INVALID_EVIDENCE", "Entry entity lacks accepted world identity")
@@ -183,11 +201,20 @@ class ContinuityService:
                 endpoint = occurrence.get("at") if occurrence["kind"] == "EXACT" else occurrence.get("latest")
                 require(endpoint is not None and point_key(endpoint) <= point_key(entry["story_interval"]["end"]),
                         "INVALID_EVIDENCE", "Event source lacks a resolved upper time within this entry's evidence cut")
-                if entry["entry_id"] not in prior_ids:
+                if entry["entry_id"] not in prior_entries:
                     require(revision["selection"].get(event["occurrence_id"]) == event["event_version_id"],
                             "CONTINUITY_REVALIDATION_REQUIRED", "New evidence is no longer selected")
             for evidence in entry["source_texts"]:
-                available = allowed_texts.get(evidence["release_ref"]["artifact_revision_id"])
+                ref = evidence["release_ref"]
+                available = allowed_texts.get(ref["artifact_revision_id"])
+                if available is None and prior_entries.get(entry["entry_id"]) == entry:
+                    # Inherited entries retain their exact authority from the
+                    # edition in which the retired frozen source was reviewed.
+                    old = retired_sources.get(ref["artifact_revision_id"])
+                    if old is None:
+                        old = self._release(repo, principal, ref, wid)
+                        retired_sources[ref["artifact_revision_id"]] = old
+                    available = (entry["volume_ordinal"], old["release_ref"], old["manifest"]["ordered_artifacts"])
                 require(available and available[1] == evidence["release_ref"] and available[0] <= entry["volume_ordinal"]
                         and evidence["text_ref"] in [item["artifact_ref"] for item in available[2]],
                         "INVALID_EVIDENCE", "Text source is not in this volume's already published reading prefix")
@@ -234,12 +261,26 @@ class ContinuityService:
             _, releases, impact = self._validate(repo, principal, candidate["request"])
             require(impact == candidate["impact"], "CONTINUITY_REVALIDATION_REQUIRED", "Candidate impact changed")
             review_releases = [(index, release, "PROPOSED_EDITION") for index, release in enumerate(releases, 1)]
-            if candidate["request"]["expected_prior_ref"] is not None:
-                previous = self._snapshot(repo, candidate["request"]["expected_prior_ref"], work_id)
+            body = candidate["request"]
+            included = {ref["artifact_revision_id"] for ref in body["ordered_release_refs"]}
+            if body["expected_prior_ref"] is not None:
+                previous = self._snapshot(repo, body["expected_prior_ref"], work_id)
                 for index, release in enumerate(self._releases(repo, principal,
                         previous["request"]["ordered_release_refs"], work_id), 1):
-                    if release["release_ref"] not in candidate["request"]["ordered_release_refs"]:
+                    revision_id = release["release_ref"]["artifact_revision_id"]
+                    if revision_id not in included:
                         review_releases.append((index, release, "HISTORICAL_EDITION"))
+                        included.add(revision_id)
+            retired = {}
+            for entry in body["entries"]:
+                for source in entry["source_texts"]:
+                    ref = source["release_ref"]
+                    if ref["artifact_revision_id"] not in included:
+                        retired[ref["artifact_revision_id"]] = ref
+            positions = self._retired_release_ordinals(repo, body, retired, work_id)
+            for identity, ref in retired.items():
+                release = self._release(repo, principal, ref, work_id)
+                review_releases.append((positions[identity], release, "HISTORICAL_EDITION"))
             texts = []
             for ordinal, release, edition_role in review_releases:
                 for item in release["manifest"]["ordered_artifacts"]:
@@ -267,6 +308,10 @@ class ContinuityService:
                 "comprehension": "NOT_VERIFIED", "world_effects_applied": 0}
 
     def review(self, principal, work_id, payload):
+        from novel_factory.application.continuity_history import (
+            matches_continuity_original, read_continuity_review_original,
+        )
+
         request = validate_contract("ContinuityReviewRequest", payload, "continuity")
         with self.kernel.objects.lock(), self.kernel.db.uow() as repo:
             work = repo.one("works", {"work_id": work_id}, lock="update")
@@ -300,6 +345,10 @@ class ContinuityService:
                     and reading["grant_epoch"] == grant["epoch"] and reading["input_sha256"] == candidate["input_sha256"]
                     and reading["mode"] == "COMPLETE_ORIGINALS_DELIVERED",
                     "INVALID_READING_COVERAGE", "Review lacks this principal's current complete original delivery")
+            if original := request.get("original_review_ref"):
+                text = read_continuity_review_original(self.kernel, repo, work_id, original, principal.principal_id)
+                require(matches_continuity_original(self.kernel, text, request, reading, reason=request["reason"].strip()),
+                        "INVALID_EVIDENCE", "Original continuity review differs from the candidate, decision, or passages")
             require(impact == candidate["impact"], "CONTINUITY_REVALIDATION_REQUIRED", "Impact differs from the reviewed candidate")
             if request["decision"] == "APPROVED":
                 require(sorted(request["acknowledged_affected_ordinals"]) == [v["ordinal"] for v in impact["affected_volumes"]],
@@ -406,6 +455,8 @@ class ContinuityService:
         return result
 
     def inspect(self, principal, work_id, snapshot_ref, *, target_world_ref=None):
+        from novel_factory.application.continuity_history import ContinuityHistory
+
         validate_contract("ArtifactRef", snapshot_ref)
         validate_contract("UUID", work_id)
         if target_world_ref is not None:
@@ -420,8 +471,9 @@ class ContinuityService:
                         and (entry["planned_payoff_at"] is None
                              or point_key(entry["planned_payoff_at"]) <= point_key(grant["max_story_time"])),
                         "VIEW_DENIED", "Continuity evidence exceeds the current grant horizon")
-                for source in entry["source_events"]:
-                    self._authorize(repo, principal, source["world_ref"])
+            for source in ContinuityHistory(self.kernel, repo, work_id, verify=True).source_worlds(snapshot["request"]):
+                if source != snapshot["request"]["world_ref"]:
+                    self._authorize(repo, principal, source)
             target = target_world_ref or self.kernel.head(repo, work_id)
             self._authorize(repo, principal, target)
             impact = self._impact(repo, principal, snapshot, target)

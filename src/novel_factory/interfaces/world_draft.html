@@ -1255,7 +1255,7 @@
           }
         } else {
           reading.append(evidenceText(renderValue(data), "证据内容"));
-          if (evidence.kind === "EXTERNAL_BOOK_COMPLETION_DECISION") {
+          if (evidence.kind === "EXTERNAL_BOOK_COMPLETION_DECISION" || data.original_review_ref) {
             reading.append(evidenceButton("查阅原始评审回复", () => loadEvidence([0], undefined, true, "original_review")));
           }
         }

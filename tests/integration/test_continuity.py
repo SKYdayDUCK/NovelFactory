@@ -74,7 +74,7 @@ def request(f, releases, entries=(), *, series_id=None, prior=None, operation="A
         "revision_reason": reason, "idempotency_key": "prepare:" + uid()}
 
 
-def qualify(service, p, reviewer_id, wid, body, *, acknowledge=None):
+def qualify(service, p, reviewer_id, wid, body, *, acknowledge=None, attach_original=False):
     candidate = service.prepare(p, body)
     delivered = service.read_candidate(reviewer_id, wid, candidate, "read:" + uid())
     affected = [v["ordinal"] for v in delivered["candidate"]["impact"]["affected_volumes"]]
@@ -83,10 +83,65 @@ def qualify(service, p, reviewer_id, wid, body, *, acknowledge=None):
         "reason": "独立身份的确定性审核夹具；原文实际交付，未宣称文学评价。",
         "acknowledged_affected_ordinals": affected if acknowledge is None else acknowledge,
         "idempotency_key": "review:" + uid()}
+    if attach_original:
+        report = {"candidate_sha256": candidate["sha256"], "verdict": "PASS", "reason": review_payload["reason"],
+                  "readings": [{"text_sha256": item["text_ref"]["sha256"], "quote": item["text"]}
+                               for item in delivered["original_texts"]]}
+        wrong = service.kernel.put_artifact(reviewer_id, wid, json.dumps(
+            {**report, "candidate_sha256": "0" * 64}).encode("utf-8"), "EVIDENCE")
+        with pytest.raises(DomainError) as stale_original:
+            service.review(reviewer_id, wid, {**review_payload, "original_review_ref": wrong})
+        assert stale_original.value.code == "INVALID_EVIDENCE"
+        wrong_reason = service.kernel.put_artifact(reviewer_id, wid, json.dumps(
+            {**report, "reason": "A different opinion."}).encode("utf-8"), "EVIDENCE")
+        with pytest.raises(DomainError) as wrong_opinion:
+            service.review(reviewer_id, wid, {**review_payload, "original_review_ref": wrong_reason})
+        assert wrong_opinion.value.code == "INVALID_EVIDENCE"
+        review_payload["original_review_ref"] = service.kernel.put_artifact(
+            reviewer_id, wid, json.dumps(report, ensure_ascii=False).encode("utf-8"), "EVIDENCE")
     approved = service.review(reviewer_id, wid, review_payload)
     publish = {"schema_version": "2.3", "candidate_ref": candidate, "review_ref": approved,
                "idempotency_key": "publish:" + uid()}
     return publish, delivered, review_payload
+
+
+def test_retired_frozen_text_remains_evidence_for_the_unchanged_entry(kernel_env):
+    k = kernel_env["kernel"]
+    history = _reviewed_gift_repair(k)
+    f, retired, _ = volume(k, history)
+    p, old = f["principal"], history["old"]
+    wid = old["work_id"]
+    s = ContinuityService(k)
+    _, previous_second, _ = volume(k, f)
+    inherited = entry(f, retired, 2)
+    initial = request(f, [retired, previous_second], [inherited])
+    publication, _, _ = qualify(s, p, reviewer(k, f), wid, initial)
+    selected = s.publish(p, wid, publication)
+    current = k.promote(p, old, history["repair"]["world_ref"], "retire:" + uid())
+    latest, first, _ = volume(k, {**f, "world_ref": current})
+    _, second, _ = volume(k, latest)
+    editor = reviewer(k, latest, branch_ids=[old["branch_id"], current["branch_id"]])
+    edition = request(latest, [first, second], [inherited], series_id=initial["series_id"],
+                      prior=selected["snapshot_ref"], operation="REVISE", reason="首卷采用新版，保留旧条目的原文出处。")
+    publication, _, _ = qualify(s, p, editor, wid, edition)
+    revised = s.publish(p, wid, publication)
+    _, next_volume, _ = volume(k, latest)
+    appended = request(latest, [first, second, next_volume], [inherited], series_id=initial["series_id"],
+                       prior=revised["snapshot_ref"])
+    invented = {**inherited, "entry_id": uid(), "thread_id": uid()}
+    with pytest.raises(DomainError) as new_use:
+        s.prepare(p, {**appended, "entries": [inherited, invented]})
+    assert new_use.value.code == "INVALID_EVIDENCE"
+    publication, delivery, _ = qualify(s, p, editor, wid, appended)
+    historical = [item for item in delivery["original_texts"] if item["edition_role"] == "HISTORICAL_EDITION"]
+    assert len(historical) == 2
+    assert all(item["release_ref"] == retired["release_ref"] and item["volume_ordinal"] == 1 for item in historical)
+    snapshot = s.publish(p, wid, publication)["snapshot_ref"]
+    assert s.inspect(p, wid, snapshot)["snapshot"]["request"]["entries"] == [inherited]
+    current_only = reviewer(k, latest, branch_ids=[current["branch_id"]])
+    with pytest.raises(DomainError) as retired_origin:
+        s.inspect(current_only, wid, snapshot)
+    assert retired_origin.value.code == "VIEW_DENIED"
 
 
 def test_cross_volume_growth_disclosure_and_foreshadow_keep_original_history(book):
@@ -278,9 +333,17 @@ def test_retcon_propagates_to_later_volumes_and_requires_fresh_evidence(kernel_e
         s.read_candidate(reviewer(k, new_f), wid, candidate, uid())
     assert insufficient_history_scope.value.code == "VIEW_DENIED"
     scoped_reviewer = reviewer(k, new_f, branch_ids=[old["branch_id"], new["branch_id"]])
-    pub, delivery, _ = qualify(s, p, scoped_reviewer, wid, successor)
+    pub, delivery, review_request = qualify(s, p, scoped_reviewer, wid, successor, attach_original=True)
     assert len(delivery["original_texts"]) == 6
     rewritten = s.publish(p, wid, pub)
+    branch_admin = k.issue_grant(p, wid, role_id="control_operator", branch_ids=[new["branch_id"]],
+                               capabilities=["READ", "ADMIN"], planes=["PLAN", "WORLD"],
+                               max_story_time=FULL_STORY)["principal"]
+    for ref in (pub["candidate_ref"], pub["review_ref"], rewritten["snapshot_ref"],
+                review_request["reading_ref"], review_request["original_review_ref"]):
+        with pytest.raises(DomainError) as generic_read:
+            k.get_artifact(branch_admin, wid, ref)
+        assert generic_read.value.code == "VIEW_DENIED"
     current = s.inspect(p, wid, rewritten["snapshot_ref"])
     assert current["qualification"] == "NO_NEW_IMPACT_SINCE_REVIEW"
     assert current["snapshot"]["entry_evidence_status"][resource["entry_id"]] == "HISTORICAL_SOURCE_ONLY"
@@ -331,6 +394,10 @@ def test_retcon_propagates_to_later_volumes_and_requires_fresh_evidence(kernel_e
     published_log = limited.history(section="MANUSCRIPT", topic="continuity.published")["entries"]
     assert [row["volume_count"] for row in published_log] == [3]
     assert published_log[0]["revision_ref"] == rewritten["snapshot_ref"]
+    assert "can_read_evidence" not in published_log[0]
+    with pytest.raises(DomainError) as hidden_continuity:
+        limited.evidence(published_log[0]["event_id"], view="original_review")
+    assert hidden_continuity.value.code == "VIEW_DENIED"
     assert len(limited.history(section="MANUSCRIPT", topic="canon.promoted")["entries"]) == 1
     event = next(item for item in limited.history(topic="story.external_completion.decided")["entries"]
                  if item["revision_ref"] == completion["decision_ref"])
@@ -351,6 +418,11 @@ def test_retcon_propagates_to_later_volumes_and_requires_fresh_evidence(kernel_e
     library = LibraryBinding(wid, new["branch_id"], history)
     with TestClient(create_app(k, library_bindings={new_reader: library})) as desktop:
         assert desktop.post(path, headers=credentials, json=request_body).json() == raw
+        continuity_args = {"event_id": published_log[0]["event_id"], "view": "original_review"}
+        original_review = invoke_bound_tool(runtime, "nf_world_draft_evidence", continuity_args)
+        assert original_review["content"]["original_review_ref"] == review_request["original_review_ref"]
+        assert json.loads(original_review["content"]["text"])["candidate_sha256"] == pub["candidate_ref"]["sha256"]
+        assert desktop.post(path, headers=credentials, json=continuity_args).json() == original_review
         history_path = path.rsplit("/", 1)[0] + "/history"
         lineage = {"scope": "CANON_LINEAGE"}
         args = {**lineage, "topic": "release.frozen", "section": "MANUSCRIPT", "limit": 1}
@@ -382,6 +454,7 @@ def test_retcon_propagates_to_later_volumes_and_requires_fresh_evidence(kernel_e
         assert {item.get("historical_canon", False) for item in plans} == {True, False}
         k.revoke_grant(p, old_reader.grant_id)
         assert desktop.post(path, headers=credentials, json=request_body).status_code == 403
+        assert desktop.post(path, headers=credentials, json=continuity_args).status_code == 403
         assert desktop.post(path, headers=credentials, json=leaf).status_code == 403
         assert allowed.history(topic="release.frozen", **lineage)["entries"] == pages[:1]
     with pytest.raises(DomainError) as revoked:

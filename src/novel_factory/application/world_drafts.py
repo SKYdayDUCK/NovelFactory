@@ -11,6 +11,7 @@ from novel_factory.application.author_import import AuthorImport
 from novel_factory.application.author_publication import AuthorPublication
 from novel_factory.application.author_replacements import AuthorReplacements
 from novel_factory.application.author_search import search_drafts
+from novel_factory.application.continuity_history import ContinuityHistory
 from novel_factory.application.import_extractions import ImportExtractions
 from novel_factory.application.kernel import require
 from novel_factory.application.planning import can_read_plan_evidence, require_plan_evidence_planes
@@ -22,7 +23,9 @@ from novel_factory.application.scene_annotations import (
     paragraphs_of,
 )
 from novel_factory.application.scene_structure import SceneStructure
-from novel_factory.application.story_history import MANUSCRIPT_TOPICS, TOPICS, can_read_evidence, entry, evidence_kind
+from novel_factory.application.story_history import (
+    CONTINUITY_EVIDENCE, MANUSCRIPT_TOPICS, TOPICS, can_read_evidence, entry, evidence_kind,
+)
 from novel_factory.application.tool_catalog import AUTHOR_DRAFT_OPERATIONS, LIBRARY_OPERATIONS, SCENE_TEXT_LIMIT, _VALIDATORS
 from novel_factory.domain.canonical import MAX_SAFE_INTEGER
 from novel_factory.domain.errors import DomainError
@@ -187,6 +190,16 @@ class WorldDraftService:
         )
 
     def _history_entries(self, repo, page, grant, lineage):
+        continuity = ContinuityHistory(self.kernel, repo, self.work_id)
+        scoped_page = []
+        for row in page:
+            payload = row["payload"]
+            kind = CONTINUITY_EVIDENCE.get(row["topic"])
+            if kind and can_read_evidence(kind, self._history_entry_grant(grant, lineage, payload)):
+                sources = continuity.sources(row, self.branch_id)
+                row = {**row, "payload": {**payload, "historical_sources": sources}}
+            scoped_page.append(row)
+        page = scoped_page
         historical = self._history_evidence_grants(repo, page)
         entries, restricted_plans = [], []
         for row in page:
@@ -269,6 +282,17 @@ class WorldDraftService:
             require(event is not None, "VIEW_DENIED", "History evidence unavailable")
             payload = event["payload"]
             grant = self._history_entry_grant(grant, lineage, payload)
+            kind = evidence_kind(event["topic"], payload)
+            if event["topic"] in CONTINUITY_EVIDENCE:
+                require(can_read_evidence(kind, grant), "VIEW_DENIED", "History evidence unavailable")
+                continuity = ContinuityHistory(self.kernel, repo, self.work_id, verify=True)
+                subject = continuity.subject(event)
+                payload = {**payload, "historical_sources": continuity.sources(event, self.branch_id, subject)}
+                event = {**event, "payload": payload}
+                historical = self._history_evidence_grants(repo, (event,))
+                require(can_read_evidence(kind, grant, payload, historical),
+                        "VIEW_DENIED", "History evidence unavailable")
+                return continuity.evidence(event, subject, **page)
             historical = self._history_evidence_grants(repo, (event,))
             if view == "source_draft":
                 require(event["topic"] == "author.branch_scene_adopted" and len(page) == 1,
@@ -281,7 +305,6 @@ class WorldDraftService:
                 return self._historical_author_draft(
                     repo, "AUTHOR_SCENE_DRAFT", payload["source_revision_ref"], source, payload["scene_id"]
                 )
-            kind = evidence_kind(event["topic"], payload)
             require(can_read_evidence(kind, grant, payload, historical),
                     "VIEW_DENIED", "History evidence unavailable")
             if kind in MANUSCRIPT_EVIDENCE_KINDS:

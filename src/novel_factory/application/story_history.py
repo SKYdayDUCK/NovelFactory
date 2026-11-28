@@ -16,6 +16,11 @@ CONTINUITY_TOPICS = {
     "continuity.published": ("采用经审阅的卷间连续性", "snapshot_ref"),
     "canon.promoted": ("采用修订后的正史", None),
 }
+CONTINUITY_EVIDENCE = {
+    "continuity.prepared": "CONTINUITY_CANDIDATE",
+    "continuity.reviewed": "CONTINUITY_REVIEW",
+    "continuity.published": "CONTINUITY_SNAPSHOT",
+}
 
 TOPICS = {
     **SETTING_IMPACT_TOPICS,
@@ -115,7 +120,7 @@ def evidence_kind(topic, payload):
     if topic == "planning.candidate" and payload.get("kind") in PLAN_LABELS:
         return payload["kind"]
     return (PLANNING_EVIDENCE.get(topic) or MANUSCRIPT_EVIDENCE.get(topic)
-            or CHECK_EVIDENCE.get(topic) or EDITORIAL_EVIDENCE.get(topic))
+            or CHECK_EVIDENCE.get(topic) or EDITORIAL_EVIDENCE.get(topic) or CONTINUITY_EVIDENCE.get(topic))
 
 
 def can_read_evidence(kind, grant, payload=None, history_grants=None):
@@ -129,6 +134,9 @@ def can_read_evidence(kind, grant, payload=None, history_grants=None):
             return False
     if kind in {"AUTHOR_SCENE_DRAFT", "AUTHOR_WORLD_DRAFT"}:
         return "READ" in grant["capabilities"] and "PLAN" in grant["planes"]
+    if kind in CONTINUITY_EVIDENCE.values():
+        return ("PLAN_READ" in grant["capabilities"] and {"PLAN", "WORLD"} <= set(grant["planes"])
+                and grant["actor_id"] is None)
     if kind in CHECK_EVIDENCE.values() or kind in EDITORIAL_EVIDENCE.values() or kind == "SCENE_PLAN":
         return (
             "PLAN_READ" in grant["capabilities"]

@@ -315,7 +315,13 @@ class Kernel:
             "AUTHOR_IMPORT_EXTRACTION", "AUTHOR_PUBLICATION", "AUTHOR_REPLACEMENT_BATCH", "AUTHOR_SCENE_STRUCTURE",
             "AUTHOR_SCENE_BOOKMARK", "EXTERNAL_BOOK_COMPLETION_ASSIGNMENT", "EXTERNAL_BOOK_COMPLETION_DECISION",
             "EXTERNAL_BOOK_COMPLETION_REVIEW", "EXTERNAL_BOOK_COMPLETION_STDOUT",
+            "CONTINUITY_CANDIDATE", "CONTINUITY_REVIEW", "CONTINUITY_SNAPSHOT", "CONTINUITY_READING",
         }, "VIEW_DENIED", "Read this editorial artifact through its scoped workbench")
+        if artifact["kind"] == "EVIDENCE":
+            from novel_factory.application.continuity_history import LEGACY_ORIGINAL_PREFIX
+
+            require(not r.continuity_original_is_linked(work_id, artifact["created_by"], ref, LEGACY_ORIGINAL_PREFIX),
+                    "VIEW_DENIED", "Read this continuity review through its scoped workbench")
         if artifact["kind"] in {"AUTHOR_SCENE_DRAFT", "AUTHOR_WORLD_DRAFT"}:
             branch = artifact["payload"].get("world_ref", {}).get("branch_id")
             require(branch, "VIEW_DENIED", "Draft branch unavailable")

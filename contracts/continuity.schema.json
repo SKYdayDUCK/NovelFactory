@@ -369,6 +369,9 @@
         "reading_ref": {
           "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/ArtifactRef"
         },
+        "original_review_ref": {
+          "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/ArtifactRef"
+        },
         "decision": {
           "enum": [
             "APPROVED",
