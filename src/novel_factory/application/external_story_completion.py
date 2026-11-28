@@ -12,6 +12,7 @@ from ..domain.errors import DomainError
 from ..domain.reconciliation import span_for
 from ..domain.temporal import point_key
 from ..infrastructure.database import tables
+from .continuity import prior_continuity_editions
 from .kernel import require
 from .planning import PlanningService
 from .production_pipeline import _artifact
@@ -46,9 +47,43 @@ def _require_head(kernel, repo, world):
             "HEAD_CONFLICT", "Refresh the authoritative edition before review")
 
 
+def _retired_frozen(kernel, repo, work, ref, snapshot, frozen):
+    active = {volume["volume_id"] for volume in snapshot["volumes"]}
+    missing = {volume: release for volume, release in frozen.items() if volume not in active}
+    if not missing:
+        return {}
+    newer_ref, newer = ref, snapshot
+    retired = {}
+    for prior_ref, prior in prior_continuity_editions(kernel, repo, work, snapshot["request"]):
+        if newer["request"]["operation"] == "REVISE":
+            retained = {volume["release_ref"]["artifact_revision_id"] for volume in newer["volumes"]}
+            for volume in prior["volumes"]:
+                volume_id, release = volume["volume_id"], volume["release_ref"]
+                if missing.get(volume_id) == release and release["artifact_revision_id"] not in retained:
+                    retired[volume_id] = {**volume, "retired_by": newer_ref,
+                                          "retired_by_world_ref": newer["request"]["world_ref"]}
+                    del missing[volume_id]
+        if not missing:
+            break
+        newer_ref, newer = prior_ref, prior
+    return retired
+
+
+def _historical_source(kernel, repo, principal, world):
+    _, revision = ReleaseService(kernel)._authorize(repo, principal, world)
+    return {"world_ref": world, "through": max(revision["frontiers"].values(), key=point_key, default=None)}
+
+
+def _authorize_saved_edition(kernel, repo, principal, work, assignment_ref):
+    assignment = _payload(repo, kernel, assignment_ref, work, ASSIGNMENT)
+    for source in assignment["edition"].get("historical_sources", ()):
+        _historical_source(kernel, repo, principal, source["world_ref"])
+
+
 def _edition(kernel, repo, principal, world, release_refs, continuity_ref=None):
     work = world["work_id"]
     history = {}
+    snapshot = None
     if continuity_ref is not None:
         snapshot = _payload(repo, kernel, continuity_ref, work, "CONTINUITY_SNAPSHOT")
         body = snapshot["request"]
@@ -61,13 +96,34 @@ def _edition(kernel, repo, principal, world, release_refs, continuity_ref=None):
     prefix = f"PLAN:{world['branch_id']}:"
     selected = repo.conn.execute(select(selections.c.selection_kind, selections.c.artifact_ref).where(
         selections.c.work_id == work,
-        selections.c.selection_kind.like("RELEASE:%") | selections.c.selection_kind.like(prefix + "%") | (
+        selections.c.selection_kind.like("RELEASE:%") | selections.c.selection_kind.like("CONTINUITY:%")
+        | selections.c.selection_kind.like(prefix + "%") | (
             selections.c.selection_kind.like("PLAN:%") & ~selections.c.selection_kind.like("PLAN:%:%")
         ),
     )).all()
+    frozen = {key.removeprefix("RELEASE:"): ref for key, ref in selected if key.startswith("RELEASE:")}
+    other_series = [ref for key, ref in selected if key.startswith("CONTINUITY:") and ref != continuity_ref]
+    retired = _retired_frozen(kernel, repo, work, continuity_ref, snapshot, frozen) if snapshot else {}
     requested = {ref["artifact_revision_id"] for ref in release_refs}
-    require(all(ref["artifact_revision_id"] in requested for key, ref in selected if key.startswith("RELEASE:")),
-            "RELEASE_INCOMPLETE", "The review must include every selected frozen volume, including historical volumes")
+    require(all(ref["artifact_revision_id"] in requested or volume in retired for volume, ref in frozen.items()),
+            "RELEASE_INCOMPLETE", "The review must include every selected frozen volume outside the reviewed retirement history")
+    included = {volume: ref for volume, ref in frozen.items() if ref["artifact_revision_id"] in requested}
+    reviewed_orders = []
+    for ref in other_series:
+        other = _payload(repo, kernel, ref, work, "CONTINUITY_SNAPSHOT")
+        if snapshot:
+            other_active = {volume["volume_id"] for volume in other["volumes"]}
+            require(not retired.keys() & other_active and not _retired_frozen(kernel, repo, work, ref, other, included),
+                    "CONTINUITY_CONFLICT", "Current reviewed series disagree about a volume retirement")
+        else:
+            require(not _retired_frozen(kernel, repo, work, ref, other, frozen),
+                    "CONTINUITY_CONFLICT", "Choose a reviewed series edition after a volume retirement")
+            order = other["request"]["ordered_release_refs"]
+            applicable = [item for item in order if item["artifact_revision_id"] in requested]
+            if applicable:
+                require(applicable == [item for item in release_refs if item in applicable],
+                        "CONTINUITY_CONFLICT", "Preserve the selected series reading order")
+                reviewed_orders.append((ref, other["request"]["world_ref"]))
     plans = PlanningService(kernel)
     active = {volume: ref for volume in {key.rsplit(":", 1)[1] for key, _ in selected if key.startswith("PLAN:")}
               if (ref := plans.selected_plan(repo, world, volume)) is not None}
@@ -83,9 +139,7 @@ def _edition(kernel, repo, principal, world, release_refs, continuity_ref=None):
                     and historical["volume_id"] == volume and manifest["world_ref"] == source_world
                     and historical["manifest_sha256"] == manifest["manifest_sha256"],
                     "RELEASE_SELECTION_CONFLICT", "Historical volume differs from the reviewed series edition")
-            _, revision = ReleaseService(kernel)._authorize(repo, principal, source_world)
-            historical_sources.append({"world_ref": source_world,
-                                       "through": max(revision["frontiers"].values(), key=point_key, default=None)})
+            historical_sources.append(_historical_source(kernel, repo, principal, source_world))
         else:
             require(active.pop(volume, None) == record["plan_ref"], "RELEASE_SELECTION_CONFLICT",
                     "Every reviewed volume must use its current approved plan")
@@ -99,6 +153,20 @@ def _edition(kernel, repo, principal, world, release_refs, continuity_ref=None):
         for item, draft in zip(manifest["ordered_artifacts"], record["ordered_draft_refs"], strict=True):
             passages.append({"scene_id": item["scene_id"], "text_ref": item["artifact_ref"],
                              "draft_ref": draft, "release_ref": release})
+    retired_volumes = []
+    for volume_id, volume in sorted(retired.items(), key=lambda item: (item[1]["ordinal"], item[0])):
+        source = volume["world_ref"]
+        record, manifest = _selected_release(kernel, repo, source, volume["release_ref"])
+        require(record["volume_id"] == volume_id and manifest["world_ref"] == source
+                and manifest["manifest_sha256"] == volume["manifest_sha256"],
+                "RELEASE_SELECTION_CONFLICT", "Retired volume differs from the reviewed series edition")
+        if active.get(volume_id) == record["plan_ref"]:
+            del active[volume_id]
+        for source_world in (source, volume["retired_by_world_ref"]):
+            proof = _historical_source(kernel, repo, principal, source_world)
+            if source_world["branch_id"] != world["branch_id"] and proof not in historical_sources:
+                historical_sources.append(proof)
+        retired_volumes.append({**volume, "plan_ref": record["plan_ref"]})
     require(not active and len(volumes) == len({item["volume_id"] for item in volumes}) and passages,
             "RELEASE_INCOMPLETE", "The review must contain every planned volume exactly once")
     require(len(passages) == len({item["scene_id"] for item in passages}),
@@ -107,6 +175,17 @@ def _edition(kernel, repo, principal, world, release_refs, continuity_ref=None):
     if continuity_ref is not None:
         edition["continuity_ref"] = continuity_ref
         edition["historical_sources"] = historical_sources
+    if reviewed_orders:
+        reviewed_orders.sort(key=lambda item: item[0]["artifact_revision_id"])
+        edition["reviewed_order_refs"] = [ref for ref, _ in reviewed_orders]
+        for _, basis in reviewed_orders:
+            proof = _historical_source(kernel, repo, principal, basis)
+            if basis["branch_id"] != world["branch_id"] and proof not in historical_sources:
+                historical_sources.append(proof)
+        if historical_sources:
+            edition["historical_sources"] = historical_sources
+    if retired_volumes:
+        edition["retired_volumes"] = retired_volumes
     return edition
 
 
@@ -126,6 +205,7 @@ def prepare(kernel, principal, world, release_refs, idempotency_key, *, continui
         work = world["work_id"]
         old = kernel._prior(repo, principal, work, "EXTERNAL_COMPLETION_PREPARE", idempotency_key, request)
         if old:
+            _authorize_saved_edition(kernel, repo, principal, work, old["assignment_ref"])
             return old
         _require_head(kernel, repo, world)
         edition = _edition(kernel, repo, principal, world, release_refs, continuity_ref)
@@ -190,6 +270,7 @@ def decide(kernel, principal, world, assignment_ref, stdout, reviewer, idempoten
         work = world["work_id"]
         old = kernel._prior(repo, principal, work, "EXTERNAL_COMPLETION_DECIDE", idempotency_key, request)
         if old:
+            _authorize_saved_edition(kernel, repo, principal, work, assignment_ref)
             return old
         _require_head(kernel, repo, world)
         assignment = _payload(repo, kernel, assignment_ref, work, ASSIGNMENT)
@@ -224,6 +305,10 @@ def decide(kernel, principal, world, assignment_ref, stdout, reviewer, idempoten
                 "reviewer": reviewer.strip(), "advice": advice, "recorded_at": repo.now().isoformat()}
         if "continuity_ref" in edition:
             data["continuity_ref"] = edition["continuity_ref"]
+        if "reviewed_order_refs" in edition:
+            data["reviewed_order_refs"] = edition["reviewed_order_refs"]
+        if "retired_volumes" in edition:
+            data["retired_volumes"] = edition["retired_volumes"]
         ref = _artifact(kernel, repo, work, principal, DECISION, data)
         PlanningService(kernel)._select(repo, world, _key(world), ref)
         result = {"decision_ref": ref, "review_ref": evidence_ref, "edition_sha256": data["edition_sha256"]}

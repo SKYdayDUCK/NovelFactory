@@ -19,6 +19,19 @@ from novel_factory.domain.releasing import manifest_digest
 from novel_factory.domain.temporal import point_key
 
 
+def prior_continuity_editions(kernel, repo, work_id, request):
+    """Yield reviewed predecessor snapshots on one series chain, newest first."""
+    series_id = request["series_id"]
+    prior_ref = request["expected_prior_ref"]
+    while prior_ref:
+        prior = _payload(repo, kernel, prior_ref, work_id, "CONTINUITY_SNAPSHOT")
+        body = prior["request"]
+        require(body["series_id"] == series_id and body["world_ref"]["work_id"] == work_id,
+                "INVALID_EVIDENCE", "Continuity predecessor belongs to another series")
+        yield prior_ref, prior
+        prior_ref = body["expected_prior_ref"]
+
+
 def guard_serial_prefix(repo, request):
     """ReleaseService calls this inside its existing work-lock transaction.
 
@@ -86,17 +99,16 @@ class ContinuityService:
     def _retired_release_ordinals(self, repo, request, retired, wid):
         wanted = set(retired)
         ordinals = {}
-        prior_ref = request["expected_prior_ref"]
-        while prior_ref and wanted:
-            prior = self._snapshot(repo, prior_ref, wid)["request"]
-            require(prior["series_id"] == request["series_id"], "INVALID_EVIDENCE",
-                    "Retired source appears outside the reviewed series")
-            for ordinal, ref in enumerate(prior["ordered_release_refs"], 1):
+        if not wanted:
+            return ordinals
+        for _, prior in prior_continuity_editions(self.kernel, repo, wid, request):
+            for ordinal, ref in enumerate(prior["request"]["ordered_release_refs"], 1):
                 identifier = ref["artifact_revision_id"]
                 if identifier in wanted and retired[identifier] == ref:
                     ordinals[identifier] = ordinal
                     wanted.remove(identifier)
-            prior_ref = prior["expected_prior_ref"]
+            if not wanted:
+                break
         require(not wanted, "INVALID_EVIDENCE", "A retired frozen source lacks its reviewed volume position")
         return ordinals
 

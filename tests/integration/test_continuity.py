@@ -19,7 +19,7 @@ from novel_factory.application.release import ReleaseService
 from novel_factory.application.world_drafts import FULL_STORY, WorldDraftService
 from novel_factory.domain.editorial import text_span
 from novel_factory.domain.errors import DomainError
-from novel_factory.fixtures import point
+from novel_factory.fixtures import point, run_command
 from novel_factory.interfaces.http import create_app
 
 pytestmark = [pytest.mark.postgres, pytest.mark.integration]
@@ -105,7 +105,21 @@ def qualify(service, p, reviewer_id, wid, body, *, acknowledge=None, attach_orig
     return publish, delivered, review_payload
 
 
-def test_retired_frozen_text_remains_evidence_for_the_unchanged_entry(kernel_env):
+def completion_report(kernel, assignment):
+    report = {
+        "assignment_id": assignment["assignment_id"],
+        "edition_sha256": assignment["edition_sha256"],
+        "advice": {"decision": "COMPLETE", "reason": "Deterministic reading fixture.", "unfulfilled_commitments": []},
+        "readings": [
+            {"scene_id": passage["scene_id"], "text_sha256": passage["text_ref"]["sha256"],
+             "quote": kernel.objects.read(passage["text_ref"]["sha256"]).decode("utf-8")}
+            for passage in assignment["edition"]["passages"]
+        ],
+    }
+    return json.dumps(report, ensure_ascii=False).encode("utf-8")
+
+
+def test_retired_frozen_text_remains_evidence_for_the_unchanged_entry(kernel_env, monkeypatch):
     k = kernel_env["kernel"]
     history = _reviewed_gift_repair(k)
     f, retired, _ = volume(k, history)
@@ -142,6 +156,178 @@ def test_retired_frozen_text_remains_evidence_for_the_unchanged_entry(kernel_env
     with pytest.raises(DomainError) as retired_origin:
         s.inspect(current_only, wid, snapshot)
     assert retired_origin.value.code == "VIEW_DENIED"
+    refs = appended["ordered_release_refs"]
+    prepare_key, decide_key = uid(), uid()
+    assignment = prepare(k, p, current, refs, prepare_key, continuity_ref=snapshot)
+    edition = assignment["edition"]
+    assert [item["release_ref"] for item in edition["volumes"]] == refs
+    assert {item["release_ref"]["artifact_revision_id"] for item in edition["passages"]} == {
+        ref["artifact_revision_id"] for ref in refs
+    }
+    assert len(edition["passages"]) == 6
+    assert {item["release_ref"]["artifact_revision_id"] for item in edition["retired_volumes"]} == {
+        item["release_ref"]["artifact_revision_id"] for item in (retired, previous_second)
+    }
+    assert all(item["retired_by"] == revised["snapshot_ref"] for item in edition["retired_volumes"])
+    assert len(edition["historical_sources"]) == 1 and edition["historical_sources"][0]["world_ref"] == old
+    raw = completion_report(k, assignment)
+    result = decide(k, p, current, assignment["assignment_ref"], raw, "Test reader", decide_key)
+    assert prepare(k, p, current, refs, prepare_key, continuity_ref=snapshot) == assignment
+    assert decide(k, p, current, assignment["assignment_ref"], raw, "Test reader", decide_key) == result
+    historical_access = k.issue_grant(p, wid, role_id="human_editor", branch_ids=[old["branch_id"]],
+        capabilities=["READ", "PLAN_READ"], planes=["PLAN", "WORLD", "BELIEF"], max_story_time=FULL_STORY)
+    current_access = k.issue_grant(p, wid, role_id="human_editor", branch_ids=[current["branch_id"]],
+        capabilities=["READ", "PLAN_READ"], planes=["PLAN", "WORLD", "BELIEF"], max_story_time=FULL_STORY)
+    scoped = (LibraryWork(wid, old["branch_id"], historical_access["principal"]),)
+    binding = AuthorDeskBinding(wid, current["branch_id"], history_works=scoped)
+    runtime = McpRuntime(k, current_access["principal"], binding)
+    event, = runtime.author_desk().history(topic="story.external_completion.assigned")["entries"]
+    assert event["can_read_evidence"]
+    args = {"event_id": event["event_id"]}
+    proof = invoke_bound_tool(runtime, "nf_world_draft_evidence", args)
+    assert proof["content"]["retired_volumes"] == edition["retired_volumes"]
+    assert proof["content"]["scene_count"] == 6
+    path = f"/api/v1/works/{wid}/branches/{current['branch_id']}/world-draft/evidence"
+    library = LibraryBinding(wid, current["branch_id"], scoped)
+    headers = {"Authorization": "Bearer " + current_access["token"]}
+    with TestClient(create_app(k, library_bindings={current_access["principal"]: library})) as api:
+        assert api.post(path, json=args, headers=headers).json() == proof
+        k.revoke_grant(p, historical_access["principal"].grant_id)
+        assert api.post(path, json=args, headers=headers).status_code == 403
+
+    original_authorize = ReleaseService._authorize
+
+    def no_historical_read(service, repo, principal, world, capability="READ"):
+        if principal == p and world == old:
+            raise DomainError("VIEW_DENIED", "Historical source permission removed")
+        return original_authorize(service, repo, principal, world, capability)
+
+    monkeypatch.setattr(ReleaseService, "_authorize", no_historical_read)
+    with pytest.raises(DomainError) as denied_prepare:
+        prepare(k, p, current, refs, prepare_key, continuity_ref=snapshot)
+    assert denied_prepare.value.code == "VIEW_DENIED"
+    with pytest.raises(DomainError) as denied_decide:
+        decide(k, p, current, assignment["assignment_ref"], raw, "Test reader", decide_key)
+    assert denied_decide.value.code == "VIEW_DENIED"
+
+
+def test_same_branch_retirement_needs_one_reviewed_current_edition(kernel_env):
+    k = kernel_env["kernel"]
+    f, old_release, _ = volume(k)
+    p, world = f["principal"], f["world_ref"]
+    wid = world["work_id"]
+    service = ContinuityService(k)
+    editor = reviewer(k, f)
+    first = request(f, [old_release])
+    publication, _, _ = qualify(service, p, editor, wid, first)
+    old_snapshot = service.publish(p, wid, publication)["snapshot_ref"]
+    _, replacement, _ = volume(k, f)
+    revised = request(f, [replacement], series_id=first["series_id"], prior=old_snapshot,
+                      operation="REVISE", reason="采用同分支重新写作的新卷。")
+    publication, _, _ = qualify(service, p, editor, wid, revised)
+    snapshot = service.publish(p, wid, publication)["snapshot_ref"]
+    a, b = old_release["release_ref"], replacement["release_ref"]
+    with pytest.raises(DomainError) as stitched:
+        prepare(k, p, world, [a, b], uid())
+    assert stitched.value.code == "CONTINUITY_CONFLICT"
+    assignment = prepare(k, p, world, [b], uid(), continuity_ref=snapshot)
+    assert [item["release_ref"] for item in assignment["edition"]["volumes"]] == [b]
+    assert [item["release_ref"] for item in assignment["edition"]["retired_volumes"]] == [a]
+    assert {item["release_ref"]["artifact_revision_id"] for item in assignment["edition"]["passages"]} == {
+        b["artifact_revision_id"]
+    }
+    competing = request(f, [old_release])
+    publication, _, _ = qualify(service, p, editor, wid, competing)
+    competing_snapshot = service.publish(p, wid, publication)["snapshot_ref"]
+    with pytest.raises(DomainError) as unreviewed_retirement:
+        prepare(k, p, world, [a], uid(), continuity_ref=competing_snapshot)
+    assert unreviewed_retirement.value.code == "RELEASE_INCOMPLETE"
+    competing = request(f, [old_release, replacement], series_id=competing["series_id"], prior=competing_snapshot)
+    publication, _, _ = qualify(service, p, editor, wid, competing)
+    competing_snapshot = service.publish(p, wid, publication)["snapshot_ref"]
+    with pytest.raises(DomainError) as conflicting:
+        prepare(k, p, world, [b], uid(), continuity_ref=snapshot)
+    assert conflicting.value.code == "CONTINUITY_CONFLICT"
+    with pytest.raises(DomainError) as competing_conflict:
+        prepare(k, p, world, [a, b], uid(), continuity_ref=competing_snapshot)
+    assert competing_conflict.value.code == "CONTINUITY_CONFLICT"
+    reintroduced = request(f, [old_release, replacement], series_id=first["series_id"], prior=snapshot,
+                           operation="REVISE", reason="从历史版本重新纳入第一卷，再保留替代卷。")
+    publication, _, _ = qualify(service, p, editor, wid, reintroduced)
+    reintroduced_ref = service.publish(p, wid, publication)["snapshot_ref"]
+    reopened = prepare(k, p, world, [a, b], uid(), continuity_ref=reintroduced_ref)
+    assert "retired_volumes" not in reopened["edition"]
+    assert [item["release_ref"] for item in reopened["edition"]["volumes"]] == [a, b]
+    with pytest.raises(DomainError) as reversed_order:
+        prepare(k, p, world, [b, a], uid())
+    assert reversed_order.value.code == "CONTINUITY_CONFLICT"
+    implicit = prepare(k, p, world, [a, b], uid())
+    assert implicit["edition"]["passages"] == reopened["edition"]["passages"]
+    assert implicit["edition"]["reviewed_order_refs"] == sorted(
+        [reintroduced_ref, competing_snapshot], key=lambda ref: ref["artifact_revision_id"]
+    )
+    interpretation = request(f, [old_release, replacement], [entry(f, old_release, 1)],
+        series_id=first["series_id"], prior=reintroduced_ref, operation="REVISE", reason="保持卷序，更新连续性说明。")
+    publication, _, _ = qualify(service, p, editor, wid, interpretation)
+    service.publish(p, wid, publication)
+    with pytest.raises(DomainError) as superseded_assignment:
+        decide(k, p, world, implicit["assignment_ref"], completion_report(k, implicit), "Test reader", uid())
+    assert superseded_assignment.value.code == "RELEASE_SELECTION_CONFLICT"
+    _, next_release, _ = volume(k, f)
+    c = next_release["release_ref"]
+    with pytest.raises(DomainError) as reordered_prefix:
+        prepare(k, p, world, [b, a, c], uid())
+    assert reordered_prefix.value.code == "CONTINUITY_CONFLICT"
+    assert [item["release_ref"] for item in prepare(k, p, world, [a, b, c], uid())["edition"]["volumes"]] == [a, b, c]
+    assert ReleaseService(k).export_release(p, wid, a)
+
+
+def test_completion_requires_branch_that_certified_retirement(kernel_env):
+    k = kernel_env["kernel"]
+    history = _reviewed_gift_repair(k)
+    f, retired, _ = volume(k, history)
+    _, kept, _ = volume(k, f)
+    p, original = f["principal"], history["old"]
+    wid = original["work_id"]
+    service = ContinuityService(k)
+    first = request(f, [retired, kept])
+    publication, _, _ = qualify(service, p, reviewer(k, f), wid, first)
+    former_edition = service.publish(p, wid, publication)["snapshot_ref"]
+
+    middle = k.promote(p, original, history["repair"]["world_ref"], "middle:" + uid())
+    middle_fixture = {**f, "world_ref": middle}
+    revised = request(middle_fixture, [kept], series_id=first["series_id"], prior=former_edition,
+                      operation="REVISE", reason="移出已完成的旧卷。")
+    editor = reviewer(k, middle_fixture, branch_ids=[original["branch_id"], middle["branch_id"]])
+    publication, _, _ = qualify(service, p, editor, wid, revised)
+    retired_at = service.publish(p, wid, publication)["snapshot_ref"]
+
+    branch = k.fork(p, middle, "REPAIR", "later:" + uid())
+    approver = k.issue_grant(p, wid, role_id="control_operator", branch_ids=[branch["branch_id"]],
+        capabilities=["READ", "APPROVE", "REPAIR"], planes=["WORLD"], max_story_time=point(100))["principal"]
+    event = {**deepcopy(history["old_loan_event"]), "event_version_id": uid(), "representation_id": uid()}
+    repaired = run_command(k, p, branch, "REPAIR_EVENT",
+        {"occurrence_id": event["occurrence_id"], "replacement_event": event, "reason": "Restore the earlier loan."},
+        reviewer=approver, key="loan-rod:" + uid())
+    final = k.promote(p, middle, repaired["world_ref"], "final:" + uid())
+    latest, final_volume, _ = volume(k, {**f, "world_ref": final})
+    body = request(latest, [kept, final_volume], series_id=first["series_id"], prior=retired_at,
+                   operation="REVISE", reason="在现行正史中审读保留卷和收束卷。")
+    branches = [wr["branch_id"] for wr in (original, middle, final)]
+    publication, _, _ = qualify(service, p, reviewer(k, latest, branch_ids=branches), wid, body)
+    live = service.publish(p, wid, publication)["snapshot_ref"]
+    missing_decision = k.issue_grant(p, wid, role_id="control_operator", branch_ids=[branches[0], branches[2]],
+        capabilities=["READ", "APPROVE", "PLAN_READ"], planes=["PLAN", "WORLD"],
+        max_story_time=FULL_STORY)["principal"]
+    with pytest.raises(DomainError) as denied:
+        prepare(k, missing_decision, final, body["ordered_release_refs"], uid(), continuity_ref=live)
+    assert denied.value.code == "VIEW_DENIED"
+    edition = prepare(k, p, final, body["ordered_release_refs"], uid(), continuity_ref=live)["edition"]
+    proof, = edition["retired_volumes"]
+    assert proof["world_ref"] == original
+    assert proof["retired_by_world_ref"] == middle and proof["retired_by"] == retired_at
+    assert {item["world_ref"]["branch_id"] for item in edition["historical_sources"]} == set(branches[:2])
+    assert [item["release_ref"] for item in edition["volumes"]] == body["ordered_release_refs"]
 
 
 def test_cross_volume_growth_disclosure_and_foreshadow_keep_original_history(book):
@@ -368,14 +554,7 @@ def test_retcon_propagates_to_later_volumes_and_requires_fresh_evidence(kernel_e
     assignment = prepare(k, p, new, releases, uid(), continuity_ref=rewritten["snapshot_ref"])
     edition = assignment["edition"]
     assert [item["release_ref"] for item in edition["volumes"]] == releases
-    report = {"assignment_id": assignment["assignment_id"], "edition_sha256": assignment["edition_sha256"],
-        "advice": {"decision": "COMPLETE", "reason": "Deterministic reading fixture.", "unfulfilled_commitments": []},
-        "readings": [
-            {"scene_id": passage["scene_id"], "text_sha256": passage["text_ref"]["sha256"],
-             "quote": k.objects.read(passage["text_ref"]["sha256"]).decode("utf-8")}
-            for passage in edition["passages"]
-        ]}
-    stdout = json.dumps(report, ensure_ascii=False).encode("utf-8")
+    stdout = completion_report(k, assignment)
     completion = decide(k, p, new, assignment["assignment_ref"], stdout, "Test reader", uid())
     assert len(edition["passages"]) == 6
 

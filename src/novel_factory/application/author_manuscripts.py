@@ -242,7 +242,8 @@ def _editorial_evidence(kernel, repo, event, kind, ref, offset, limit, view):
         edition = record["edition"]
         require(edition["world_ref"] == wr and fingerprint(edition) == record["edition_sha256"],
                 "VIEW_DENIED", "Completion assignment is outside the history scope")
-        return {**_fields(record, "assignment_id", "edition_sha256", "recorded_at"), **_fields(edition, "continuity_ref"),
+        return {**_fields(record, "assignment_id", "edition_sha256", "recorded_at"),
+                **_fields(edition, "continuity_ref", "retired_volumes", "reviewed_order_refs"),
                 "volumes": edition["volumes"], "scene_count": len(edition["passages"])}
     if kind == "EXTERNAL_BOOK_COMPLETION_DECISION":
         require(record["world_ref"] == wr and record["advice"]["decision"] == event["decision"],

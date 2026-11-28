@@ -1859,10 +1859,11 @@ window.LivePages = (() => {
           prose(asText({ 原文依据: continuity.source_texts, 世界记录: continuity.source_events })) + "</details>").join("");
     } else if (data.kind === "EXTERNAL_BOOK_COMPLETION_ASSIGNMENT") {
       body = detailRows([["定稿卷数", item.volumes.length], ["审读章场数", item.scene_count],
-        ["整书版本校验值", item.edition_sha256]]);
+        ["整书版本校验值", item.edition_sha256], ...editionHistoryDetails(item)]);
     } else if (data.kind === "EXTERNAL_BOOK_COMPLETION_DECISION") {
       body = detailRows([["评审来源", item.reviewer], ["审读章场数", item.scene_count],
-        ["结论", item.advice.decision === "COMPLETE" ? "全书完结" : "仍需续写"], ["整书版本校验值", item.edition_sha256]]) +
+        ["结论", item.advice.decision === "COMPLETE" ? "全书完结" : "仍需续写"],
+        ["整书版本校验值", item.edition_sha256], ...editionHistoryDetails(item)]) +
         prose(item.advice.reason) + item.advice.unfulfilled_commitments.map((finding) =>
           "<details><summary>" + html(finding.commitment) + "</summary>" + prose(finding.missing_outcome) +
           prose(finding.continuation_goal) + "</details>").join("") +
@@ -1904,6 +1905,15 @@ window.LivePages = (() => {
       body + pageButtons("evidence", item.next_offset, trail) +
       (sceneIndex === null ? "" : click("返回冻结目录", "evidence-index", "", "link")) + "</section>");
     focus(context, '[data-live-focus="evidence"]');
+  }
+
+  function editionHistoryDetails(item) {
+    const rows = [];
+    const orderRefs = item.continuity_ref ? [item.continuity_ref] : item.reviewed_order_refs;
+    if (orderRefs?.length) rows.push(["卷序依据", orderRefs.map(refId).join(" · ")]);
+    if (item.retired_volumes?.length) rows.push(["退役卷版本", item.retired_volumes
+      .map((volume) => "第 " + volume.ordinal + " 卷 " + refId(volume.release_ref)).join(" · ")]);
+    return rows;
   }
 
   function drawTask(context) {
