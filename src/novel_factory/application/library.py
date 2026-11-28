@@ -9,6 +9,7 @@ from novel_factory.domain.errors import DomainError
 
 from .authorization import Principal
 from .author_branch_scenes import AuthorBranchScenes
+from .author_branch_settings import AuthorBranchSettings
 from .author_search import search_drafts
 from .kernel import require, world_ref
 from .library_settings import (
@@ -108,6 +109,12 @@ class LibraryService:
 
     def branch_scene_apply(self, **selection):
         return AuthorBranchScenes(self).apply(**selection)
+
+    def branch_setting_preview(self, **selection):
+        return AuthorBranchSettings(self).preview(**selection)
+
+    def branch_setting_apply(self, **selection):
+        return AuthorBranchSettings(self).apply(**selection)
 
     def _desk(self, repo, work_id, branch_id):
         principal = self.scopes.get((work_id, branch_id))
@@ -496,6 +503,9 @@ class LibraryService:
 
     def setting_impacts(self, **request):
         return SettingImpactDesk(self).read(**request)
+
+    def setting_publications(self, **request):
+        return SettingImpactDesk(self).publications(**request)
 
     def setting_usage_record(self, **request):
         return SettingImpactDesk(self).record(**request)

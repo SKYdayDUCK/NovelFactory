@@ -530,6 +530,7 @@ LIBRARY_OPERATIONS = {
     "nf_library_settings": "settings",
     "nf_library_setting_read": "setting_read",
     "nf_library_setting_impacts": "setting_impacts",
+    "nf_library_setting_publications": "setting_publications",
     "nf_library_setting_usage_record": "setting_usage_record",
     "nf_library_setting_impact_review": "setting_impact_review",
     "nf_library_search": "search",
@@ -537,8 +538,10 @@ LIBRARY_OPERATIONS = {
     "nf_library_branch_scene_compare": "branch_scene_compare",
     "nf_library_branch_scene_scopes": "branch_scene_scopes",
     "nf_library_branch_scene_apply": "branch_scene_apply",
+    "nf_library_branch_setting_preview": "branch_setting_preview",
+    "nf_library_branch_setting_apply": "branch_setting_apply",
 }
-LIBRARY_WRITE_OPERATIONS = {"update", "branch_scene_apply", "setting_usage_record", "setting_impact_review"}
+LIBRARY_WRITE_OPERATIONS = {"update", "branch_scene_apply", "branch_setting_apply", "setting_usage_record", "setting_impact_review"}
 _TOOLS["nf_library_list"] = ("Browse authorized universes and series by story, publication or reading order.",
     object_schema(optional=("universe_id", "series_id", "order_mode", "category", "cursor", "page_size"),
                   universe_id=_UUID, series_id=_UUID, category=_library_category,
@@ -568,6 +571,10 @@ _TOOLS["nf_library_setting_impacts"] = ("Read exact setting passages and branch 
     object_schema(optional=("setting_version_id", "scene_id", "scene_cursor", "usage_after", "impact_after"),
                   **_setting_target, setting_version_id=_UUID, scene_id=_UUID,
                   scene_cursor=object_schema(**_scene_order, scene_id=_UUID), usage_after=_UUID, impact_after=_UUID))
+_TOOLS["nf_library_setting_publications"] = ("Locate a setting citation in exact editions reported as published, including earlier channel revisions.",
+    object_schema(optional=("cursor", "limit"), **_setting_target, impact_id=_UUID,
+                  cursor=object_schema(created_at=_publication_date, event_id=_UUID),
+                  limit={"type": "integer", "minimum": 1, "maximum": 20}))
 _TOOLS["nf_library_setting_usage_record"] = ("Link an exact current manuscript passage to the adopted reviewed setting.",
     object_schema(**_setting_target, setting_version_id=_UUID, scene_id=_UUID, revision_ref=_ARTIFACT,
                   passage=_setting_passage, idempotency_key={**_KEY, **_draft_text}))
@@ -592,6 +599,26 @@ _TOOLS["nf_library_branch_scene_apply"] = ("Submit selected prose to the target 
     object_schema(**_branch_scene, preview_hash={"type": "string", "pattern": "^[a-f0-9]{64}$"},
                   acknowledge_world_difference={"type": "boolean"}, reason={**_REASON, **_draft_text},
                   idempotency_key={**_KEY, **_draft_text}))
+_branch_setting = {**_setting_target, "source_branch_id": _UUID}
+_TOOLS["nf_library_branch_setting_preview"] = ("Compare one reviewed setting across two related editorial branches.",
+    object_schema(**_branch_setting))
+_TOOLS["nf_library_branch_setting_apply"] = ("Adopt the reviewed source setting after rechecking both branches and the target pin.",
+    object_schema(**_branch_setting, preview_sha256={"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                  acknowledge_conflict={"type": "boolean"}, reason=_replacement_reason,
+                  idempotency_key={**_KEY, **_draft_text}))
+
+PROJECT_TOOL_METHODS = {
+    "nf_project_task_cancel": "cancel_project_task",
+    "nf_project_plan_adopt": "adopt_project_plan",
+    "nf_project_queue_intake": "change_queue_intake",
+    "nf_project_task_priority": "change_task_priority",
+    "nf_project_branch_fork": "create_project_fork",
+    "nf_project_branch_archive": "archive_project_branch",
+    "nf_project_completion_prepare": "prepare_project_completion",
+    "nf_project_completion_decide": "decide_project_completion",
+}
+PROJECT_HTTP_TOOLS = {"status": "nf_project_status", "resume": "nf_resume_project",
+                      **{name.removeprefix("nf_project_"): name for name in PROJECT_TOOL_METHODS}}
 
 WORKSPACE_BACKUP_OPERATIONS = {
     "nf_workspace_backup_list": "list",

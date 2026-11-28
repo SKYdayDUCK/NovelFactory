@@ -397,29 +397,20 @@ def create_app(kernel, *, query_service=None, settings: HttpSettings | None = No
 
     @app.post("/api/v1/works/{work_id}/branches/{branch_id}/production/{action}")
     async def production_control(request: Request, work_id: UUID, branch_id: UUID, action: str):
+        from novel_factory.application.bound_tools import _dispatch
         from novel_factory.application.mcp_runtime import McpRuntime, ProjectBinding
+        from novel_factory.application.tool_catalog import PROJECT_HTTP_TOOLS, _VALIDATORS
 
-        commands = {"task_cancel": "cancel_project_task", "plan_adopt": "adopt_project_plan",
-                    "queue_intake": "change_queue_intake", "task_priority": "change_task_priority",
-                    "branch_fork": "create_project_fork", "branch_archive": "archive_project_branch",
-                    "completion_prepare": "prepare_project_completion", "completion_decide": "decide_project_completion"}
-        if action not in {"status", "resume", *commands}:
+        tool = PROJECT_HTTP_TOOLS.get(action)
+        if tool is None:
             raise DomainError("NOT_FOUND", "Unknown production operation")
         args = await _json_body(request)
+        if not _VALIDATORS[tool].is_valid(args):
+            raise DomainError("INVALID_ARGUMENT", "Invalid production command")
+        write = action in {"resume", "plan_adopt", "branch_fork", "completion_prepare", "completion_decide"}
+        kind = "write" if write else "query" if action == "status" else "task"
         binding = ProjectBinding(str(work_id), str(branch_id))
-        if action in commands:
-            from novel_factory.application.tool_catalog import _VALIDATORS
-
-            if not _VALIDATORS["nf_project_" + action].is_valid(args):
-                raise DomainError("INVALID_ARGUMENT", "Invalid production command")
-            write = action in {"plan_adopt", "branch_fork", "completion_prepare", "completion_decide"}
-            return await execute(request, "write" if write else "task",
-                                 lambda principal: getattr(McpRuntime(kernel, principal, binding), commands[action])(**args))
-        if args != {}:
-            raise DomainError("INVALID_ARGUMENT", "Production control uses the configured branch scope")
-        resume = action == "resume"
-        return await execute(request, "write" if resume else "query",
-                             lambda principal: McpRuntime(kernel, principal, binding).project(resume=resume))
+        return await execute(request, kind, lambda principal: _dispatch(McpRuntime(kernel, principal, binding), tool, args))
 
     @app.post("/api/v1/queries/timeline")
     async def query(request: Request):

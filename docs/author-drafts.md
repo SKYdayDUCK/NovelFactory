@@ -176,6 +176,14 @@ HTTP 由可信管理端将 `NF_LIBRARY_BINDINGS_FILE` 指向私有 JSON 文件�
 
 调度台的「规划冲突检查」与 `nf_world_draft_plan_preview` 返回同一结果。 `EVENT_BEFORE` 比较已接受事件的时间和截止刻度。 `BELIEF_EQUALS` 核对指定角色在当时持有的信念；若声明 `INTENTIONAL_MISBELIEF`，还须有当时客观事实与该信念确实不符的证据。 `RULE_IN_FORCE` 核对正式登记的 `governed_by` 关系是否在指定时点生效。 `STATE_EQUALS` 和 `RESOURCE_AT_LEAST` 可用 `at` 核对当时位置或余额；省略时延用已有的当前状态检查。时间不确定或范围尚未覆盖时，报告保留证据缺口。硬依赖会把缺口传递到依赖节点，软依赖列为建议复核。
 
+## 分支设定与已发表原文
+
+在「书库管理 → 设定集」选择目标作品编排，打开设定后选择「从试稿分支采纳此设定」。比较会显示来源和目标的具体版本及受审正文。只允许同宇宙中有授权的直接试稿分支与父分支，或从原正史转入已晋升的修复分支。目标已有不同钉版时，若无法证明它仍是分叉时的版本，编辑须核对差异并明确确认。采纳仅更新所选条目的钉版，保留其他设定和两个分支的稿件。配置 MCP 书库绑定后，可用 `nf_library_branch_setting_preview` 与 `nf_library_branch_setting_apply` 执行同一操作。
+
+设定变更形成核对记录后，展开「在已发表版中定位」。系统从当时的发表回执查找场次，验证确切冻结原文和导出摘要，显示渠道、外部章号以及场内和导出原文的 Unicode 区间。后来重新排期仍可查到旧发表回执。草稿核对关闭之后，原影响记录继续关联旧发表版。`nf_library_setting_publications` 按 `next_cursor` 翻查更早的回执，`reports_examined` 表示该页实际核对的回执数。
+
+桌面桥、HTTP 动作和 MCP 契约由 [能力清单](reference/desktop-mcp.json) 校验。已有 CI 的公开接口检查同时校验清单、[完整接口目录](reference/catalog.json)和[带源测试的示例](reference/examples.json)。
+
 ## 作品类型与模板
 
 在桌面「作品总览 → 作品类型」读取当前分支的配置。主类型、次类型、子类型、叙事形式、媒介、读者、风格和内容提醒分别填写。多项分类按行分隔，同一项内可保留标点。系列归属上的书架标签仍用于该系列的编排和筛选。

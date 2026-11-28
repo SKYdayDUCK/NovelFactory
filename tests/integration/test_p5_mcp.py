@@ -137,12 +137,14 @@ def test_library_stdio_discovers_exact_private_scope(kernel_env, tmp_path):
         assert {tool.name for tool in (await session.list_tools()).tools} == {
             "nf_library_list", "nf_library_subjects", "nf_library_query",
             "nf_library_settings", "nf_library_setting_read", "nf_library_setting_impacts",
+            "nf_library_setting_publications", "nf_library_branch_setting_preview",
             "nf_library_search", "nf_library_search_read", "nf_library_branch_scene_scopes",
             "nf_library_branch_scene_compare",
         }
         result = await session.call_tool("nf_library_list", {})
         assert not result.isError and result.structuredContent["universes"] == []
         await error(session, "nf_library_update", {}, "VIEW_DENIED")
+        await error(session, "nf_library_branch_setting_apply", {}, "VIEW_DENIED")
 
     asyncio.run(exercise(config(tmp_path / "library.json", kernel_env, grant["token"], binding), check))
     desk = WorldDraftService(kernel, principal, world["work_id"], world["branch_id"])

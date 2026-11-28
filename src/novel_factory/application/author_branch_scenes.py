@@ -6,6 +6,23 @@ from novel_factory.application.kernel import require
 from novel_factory.domain.canonical import fingerprint
 
 
+def branch_transfer_scope(library, repo, work_id, source_branch_id, target_branch_id):
+    source, source_row, _ = library._desk(repo, work_id, source_branch_id)
+    target, target_row, target_grant = library._desk(repo, work_id, target_branch_id)
+    require(source_branch_id != target_branch_id, "INVALID_ARGUMENT", "Compare distinct editorial branches")
+    if (source_row.get("fork_ref") or {}).get("branch_id") == target_branch_id:
+        child, parent, parent_desk = source_row, target_row, target
+    else:
+        child, parent, parent_desk = target_row, source_row, source
+    can_transfer = child["kind"] == "CANDIDATE" or (
+        target_branch_id == child["branch_id"] and child["kind"] == "REPAIR"
+        and repo.one("works", {"work_id": work_id})["canon_branch_id"] == target_branch_id
+    )
+    require(can_transfer and (child.get("fork_ref") or {}).get("branch_id") == parent["branch_id"],
+            "INVALID_ARGUMENT", "Choose a direct editorial fork or transfer into its promoted repair")
+    return source, target, child, parent_desk, target_grant
+
+
 class AuthorBranchScenes:
     def __init__(self, library):
         self.library = library
@@ -56,20 +73,8 @@ class AuthorBranchScenes:
         work_id, source_branch_id, target_branch_id, scene_id = (
             str(UUID(value)) for value in (work_id, source_branch_id, target_branch_id, scene_id)
         )
-        source, source_row, _ = self.library._desk(repo, work_id, source_branch_id)
-        target, target_row, target_grant = self.library._desk(repo, work_id, target_branch_id)
-        require(source_branch_id != target_branch_id, "INVALID_ARGUMENT", "Compare distinct editorial branches")
-        if (source_row.get("fork_ref") or {}).get("branch_id") == target_branch_id:
-            child, parent, parent_desk = source_row, target_row, target
-        else:
-            child, parent, parent_desk = target_row, source_row, source
-        can_transfer = child["kind"] == "CANDIDATE" or (
-            target_branch_id == child["branch_id"]
-            and self._canonical_repair(child, repo.one("works", {"work_id": work_id})["canon_branch_id"])
-        )
-        require(can_transfer
-                and (child.get("fork_ref") or {}).get("branch_id") == parent["branch_id"],
-                "INVALID_ARGUMENT", "Choose a direct editorial fork or carry prose into its promoted repair")
+        source, target, child, parent_desk, target_grant = branch_transfer_scope(
+            self.library, repo, work_id, source_branch_id, target_branch_id)
         return work_id, scene_id, source, target, child, parent_desk, target_grant
 
     @staticmethod

@@ -4,11 +4,14 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import IntegrityError
+from editorial_helpers import approve_binding, binding_for
+from test_release import accept_draft, release_request, setup_batch, write_scene
 
 from novel_factory.application.bound_tools import invoke_bound_tool
 from novel_factory.application.library import LibraryBinding, LibraryWork
 from novel_factory.application.mcp_runtime import AuthorDeskBinding, McpRuntime, ProjectBinding
 from novel_factory.application.planning import PlanningService
+from novel_factory.application.release import ReleaseService
 from novel_factory.application.world_drafts import FULL_STORY, WorldDraftService
 from novel_factory.domain.errors import DomainError
 from novel_factory.fixtures import load_fixture, point, run_command
@@ -720,6 +723,71 @@ def test_approved_setting_revision_and_per_work_pins(kernel_env):
         "author.setting_usage_recorded", "author.setting_impacts_opened", "author.setting_impact_assign",
         "author.setting_impact_recheck", "author.setting_impact_close",
     }
+    setting_transfer = {"universe_id": universe, "setting_id": setting, "target_membership_id": target,
+                        "source_branch_id": trial["branch_id"]}
+    current_transfer = http("branch_setting_preview", setting_transfer)
+    assert current_transfer == tool(runtime, "branch_setting_preview", **setting_transfer)
+    assert current_transfer["status"] == "CONFLICT" and current_transfer["baseline_recorded"]
+    assert current_transfer["source"]["content"] == texts[1] and current_transfer["target"]["content"] == texts[0]
+    transfer = {**setting_transfer, "preview_sha256": current_transfer["preview_sha256"],
+                "acknowledge_conflict": False, "reason": "逐条核对后采纳新制度", "idempotency_key": str(uuid4())}
+    with pytest.raises(DomainError) as unresolved:
+        tool(runtime, "branch_setting_apply", **transfer)
+    assert unresolved.value.code == "SETTING_PIN_CONFLICT"
+    transfer["acknowledge_conflict"] = True
+    transferred = http("branch_setting_apply", transfer)
+    assert transferred["resolved_conflict"] and transferred["impact_count"] == 1
+    assert tool(runtime, "branch_setting_apply", **transfer) == transferred
+    assert tool(runtime, "branch_setting_preview", **setting_transfer)["status"] == "ALREADY_SAME"
+    checkpoint = transferred
+
+    frozen_fixture = setup_batch(kernel, fixture=prequel)
+    published_scope = {**scope, "target_membership_id": target}
+    published_texts = ["灯火照着𠮷字。", "𠮷将副印按上库门。"]
+    publications = [accept_draft(kernel, frozen_fixture, write_scene(kernel, frozen_fixture, index, text))
+                    for index, text in enumerate(published_texts)]
+    binding_proof = binding_for(frozen_fixture, publications)
+    approval = approve_binding(kernel, frozen_fixture, binding_proof)
+    frozen = ReleaseService(kernel).freeze(prequel["principal"],
+        release_request(frozen_fixture, binding_proof, approval["approval_ref"]), "published-setting-impacts")
+    published_scene = frozen_fixture["scenes"][1]["scene_contract"]["scene_id"]
+    author_revision = main_desk.submit(target_world, None, {
+        "placement": {"volume": 1, "chapter": 4, "position": 1, "title": "归藏"}, "scene_text": published_texts[1],
+    }, "登记已审稿", "published-citation", scene_id=published_scene)["revision_ref"]
+    tool(runtime, "setting_usage_record", **{**published_scope, "scene_id": published_scene, "revision_ref": author_revision,
+        "setting_version_id": v2, "idempotency_key": "pub-setting-evidence",
+        "passage": {"start": 1, "end": len(published_texts[1]), "excerpt": published_texts[1][1:]}})
+    schedule = {"channel": "试演渠道", "unit": "归藏", "planned_at": "2026-11-28T20:00:00+08:00",
+                "release_ref": frozen["release_ref"], "scene_indices": [0, 1], "expected_epoch": 0,
+                "idempotency_key": "setting-pub-schedule"}
+    planned = main_desk.publication_schedule(**schedule)
+    exact = {key: planned[key] for key in ("entry_id", "revision_ref")}
+    export = main_desk.publication_export(**exact, format="TXT")
+    reported = main_desk.publication_record(**exact, expected_epoch=1, external_id="released-04",
+        published_at="2026-11-27T20:00:00+08:00", evidence="隔离渠道回执", format="TXT",
+        export_sha256=export["sha256"], idempotency_key="setting-pub-report")
+    main_desk.publication_schedule(**{**schedule, "scene_indices": [0], "expected_epoch": 2,
+                                      "idempotency_key": "setting-pub-replan"})
+    edit({"kind": "pin_setting", "setting_id": setting, "setting_version_id": v1,
+          "target_membership_id": target, "target_world_ref": target_world})
+    pub_impact = next(row for row in tool(runtime, "setting_impacts", **published_scope)["impacts"]
+                      if row["original"]["scene_id"] == published_scene)
+    locate = {**published_scope, "impact_id": pub_impact["impact_id"]}
+    located = http("setting_publications", locate)
+    assert located == tool(runtime, "setting_publications", **locate)
+    [hit] = located["matches"]
+    assert located["reports_examined"] == 1 and hit["publication_ref"] == reported["revision_ref"]
+    assert hit["basis"] == "IDENTICAL_FROZEN_TEXT" and hit["scene_span"]["start"] == 1
+    assert hit["export_span"]["start"] == len(published_texts[0]) + 3
+    assert export["text"][hit["export_span"]["start"]:hit["export_span"]["end"]] == hit["excerpt"]
+    plan_reader = kernel.issue_grant(prequel["principal"], target_world["work_id"], role_id="human_editor",
+        branch_ids=[target_world["branch_id"]], planes=["PLAN"], capabilities=["READ", "PLAN_READ"], max_story_time=FULL_STORY)
+    branch_read = LibraryWork(target_world["work_id"], target_world["branch_id"], plan_reader["principal"])
+    reader_runtime = McpRuntime(kernel, operator["principal"],
+        LibraryBinding(source_scope.work_id, source_scope.branch_id, (source_scope, branch_read)))
+    with pytest.raises(DomainError) as no_publication_scope:
+        tool(reader_runtime, "setting_publications", **locate)
+    assert no_publication_scope.value.code == "VIEW_DENIED"
     with kernel.db.uow(write=False) as repo:
         assert kernel.head(repo, wr["work_id"], wr["branch_id"]) == wr
         assert kernel.head(repo, target_world["work_id"], target_world["branch_id"]) == target_world

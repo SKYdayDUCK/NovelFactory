@@ -72,8 +72,10 @@ class KernelRepository:
 
     def capture_author_branch_base(self, work_id, parent_id, branch_id, title):
         self.conn.execute(text("""
-            INSERT INTO nf_author_branch_bases (branch_id, scene_refs, title)
-            SELECT :branch, coalesce(jsonb_object_agg(scene_id::text, artifact_ref), '{}'::jsonb), :title
+            INSERT INTO nf_author_branch_bases (branch_id, scene_refs, title, setting_versions)
+            SELECT :branch, coalesce(jsonb_object_agg(scene_id::text, artifact_ref), '{}'::jsonb), :title,
+                (SELECT coalesce(jsonb_object_agg(setting_id::text, setting_version_id::text), '{}'::jsonb)
+                 FROM nf_library_setting_pins WHERE work_id=:work AND branch_id=:parent)
             FROM nf_author_scene_drafts WHERE work_id=:work AND branch_id=:parent
         """), {"work": work_id, "parent": parent_id, "branch": branch_id, "title": title})
 
@@ -107,6 +109,13 @@ class KernelRepository:
             SELECT scene_refs -> cast(:scene AS text) AS revision_ref
             FROM nf_author_branch_bases WHERE branch_id=:branch
         """), {"branch": branch_id, "scene": scene_id}).mappings().one_or_none()
+
+    def author_branch_setting_base(self, branch_id, setting_id):
+        row = self.conn.execute(text("""
+            SELECT setting_versions IS NOT NULL AS recorded, setting_versions->>cast(:setting AS text) AS version_id
+            FROM nf_author_branch_bases WHERE branch_id=:branch
+        """), {"branch": branch_id, "setting": setting_id}).mappings().one_or_none()
+        return dict(row) if row is not None else None
 
     def author_world_state_hash(self, world_ref):
         t = self.tables["revisions"]

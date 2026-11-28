@@ -412,6 +412,20 @@
               <p id="setting-pin-state"></p>
               <dl class="refs" id="setting-pin-ref"></dl>
             </div>
+            <details id="branch-setting-transfer" hidden>
+              <summary>从试稿分支采纳此设定</summary>
+              <p class="quiet">来源须是同宇宙的已授权编排。提交会更新当前目标分支的这一条设定。</p>
+              <button id="load-branch-setting-sources" type="button">读取来源分支</button>
+              <label class="field">来源分支<select id="branch-setting-source"></select></label>
+              <button id="preview-branch-setting" type="button">预览分支差异</button>
+              <p id="branch-setting-status" role="status"></p>
+              <div id="branch-setting-diff" class="setting-comparison"></div>
+              <div id="branch-setting-confirm" hidden>
+                <label id="branch-setting-conflict" hidden><input id="branch-setting-ack" type="checkbox">确认替换目标分支的现行设定</label>
+                <label class="field">采纳理由<input id="branch-setting-reason" maxlength="10000"></label>
+                <button id="apply-branch-setting" class="primary" type="button">采纳这一条设定</button>
+              </div>
+            </details>
             <section id="setting-impact-desk" aria-labelledby="setting-impact-title" hidden>
               <div class="spread"><h4 id="setting-impact-title">引用与一致性</h4>
                 <button id="reload-setting-impacts" type="button">刷新</button></div>
@@ -556,8 +570,9 @@
     async function api(action, payload) {
       if (desktop) {
         try {
-          const result = await desktop.request("library." + (action === "setting_read" ? "settingRead" : action), payload);
-          if (action === "update") parent.dispatchEvent(new Event("nf:libraryUpdated"));
+          const aliases = { setting_read: "settingRead", branch_scene_scopes: "branchScopes" };
+          const result = await desktop.request("library." + (aliases[action] || action), payload);
+          if (action === "update" || action === "branch_setting_apply") parent.dispatchEvent(new Event("nf:libraryUpdated"));
           return result;
         } catch (error) {
           throw Error(error.code || error.message);
@@ -1347,10 +1362,58 @@
       el("new-setting-version").hidden = !settingsEditable();
       el("new-setting-version").disabled = Boolean(refresh);
       renderSettingImpactDesk();
+      drawBranchSetting();
     }
 
     const impactStatuses = { PENDING: "待核对", ASSIGNED: "已分派", RECHECKED: "已复核",
       CLOSED: "已关闭", SUPERSEDED: "已有后续版本" };
+
+    function publishedSettingEvidence(row, scope) {
+      const panel = node("details");
+      const list = node("div");
+      const status = node("p", "", "small quiet");
+      let cursor = null;
+      let examined = 0;
+      let matches = 0;
+      let generation = 0;
+      const more = button("继续核对较早的发表回执", () => run(load));
+      more.hidden = true;
+      panel.append(node("summary", "在已发表版中定位"), list, status, more);
+      function reset() {
+        generation++;
+        cursor = null;
+        examined = matches = 0;
+        list.replaceChildren();
+        status.textContent = "";
+        more.hidden = true;
+      }
+      async function load() {
+        const request = generation;
+        let response;
+        try {
+          response = await api("setting_publications", { ...scope, impact_id: row.impact_id, ...(cursor ? { cursor } : {}) });
+        } catch (error) {
+          if (["VIEW_DENIED", "UNAUTHENTICATED", "GRANT_REVOKED"].includes(error.message)) reset();
+          throw error;
+        }
+        if (!panel.isConnected || !panel.open || request !== generation) return;
+        for (const item of response.matches) {
+          const proof = node("section", "", "setting-proof");
+          proof.append(node("h5", [item.channel, item.unit, item.external_id].join(" · ")),
+            node("p", `${item.published_at} · 冻结稿 ${item.release_ref.artifact_revision_id.slice(0, 8)}`, "small quiet"),
+            node("blockquote", item.excerpt),
+            node("p", `导出原文位置 ${item.export_span.start}–${item.export_span.end}（Unicode 字符）`, "small quiet"));
+          list.append(proof);
+        }
+        cursor = response.next_cursor;
+        examined += response.reports_examined;
+        matches += response.matches.length;
+        more.hidden = !cursor;
+        status.textContent = `已核对 ${examined} 条发表回执，找到 ${matches} 个有确切原文依据的位置。`;
+      }
+      panel.ontoggle = () => { if (panel.open) run(load); else reset(); };
+      return panel;
+    }
 
     function impactScope() {
       const { universeId, detail, targetId } = settingsState;
@@ -1360,6 +1423,83 @@
 
     function impactContext() {
       return JSON.stringify([impactScope(), settingsState.detail?.setting_version_id]);
+    }
+
+    function drawBranchSetting() {
+      const scope = impactScope();
+      el("branch-setting-transfer").hidden = !scope;
+      const key = JSON.stringify(scope);
+      if (settingsState.branchSetting?.key === key) return;
+      settingsState.branchSetting = { key };
+      el("branch-setting-source").replaceChildren(new Option("请选择来源分支", ""));
+      el("branch-setting-reason").value = "";
+      clearBranchSettingPreview();
+    }
+
+    function clearBranchSettingPreview() {
+      if (settingsState.branchSetting) settingsState.branchSetting.preview = null;
+      el("branch-setting-status").textContent = "";
+      el("branch-setting-diff").replaceChildren();
+      el("branch-setting-ack").checked = false;
+      el("branch-setting-confirm").hidden = true;
+    }
+
+    async function loadBranchSettingSources() {
+      const member = settingsState.members.find((item) => item.membership_id === settingsState.targetId);
+      if (!member) return;
+      clearBranchSettingPreview();
+      const { work_id, branch_id } = member.world_ref;
+      const { branches } = await api("branch_scene_scopes", { work_id, branch_id });
+      selectOptions(el("branch-setting-source"), branches.map((branch) => [branch.branch_id,
+        branch.title || branch.branch_id.slice(0, 8)]), "", "请选择来源分支");
+      if (!branches.length) el("branch-setting-status").textContent = "暂无可比较的相关分支。";
+    }
+
+    async function previewBranchSetting() {
+      const source_branch_id = el("branch-setting-source").value;
+      const scope = impactScope();
+      if (!source_branch_id || !scope) throw Error("请选择来源分支和目标作品编排。");
+      clearBranchSettingPreview();
+      const request = { ...scope, source_branch_id };
+      const preview = await api("branch_setting_preview", request);
+      if (source_branch_id !== el("branch-setting-source").value || JSON.stringify(scope) !== JSON.stringify(impactScope())) return;
+      settingsState.branchSetting.preview = { request, data: preview };
+      const statuses = { READY: "可采纳来源分支的设定。", CONFLICT: "目标分支已有不同设定，请核对原文后明确选择。",
+        SOURCE_UNPINNED: "来源分支还未固定此条设定。", ALREADY_SAME: "两个分支已使用同一设定版本。" };
+      el("branch-setting-status").textContent = statuses[preview.status];
+      el("branch-setting-diff").replaceChildren(...[["来源分支", preview.source], ["目标分支", preview.target]].map(([title, version]) => {
+        const panel = node("section");
+        panel.append(node("h5", title + (version ? ` · v${version.version_number}` : "")),
+          node("p", version ? version.content : "未固定此条设定。"));
+        return panel;
+      }));
+      el("branch-setting-conflict").hidden = preview.status !== "CONFLICT";
+      el("branch-setting-confirm").hidden = !preview.can_submit || !["READY", "CONFLICT"].includes(preview.status);
+    }
+
+    async function applyBranchSetting() {
+      const state = settingsState.branchSetting;
+      const preview = state?.preview;
+      if (!preview || preview.request.source_branch_id !== el("branch-setting-source").value) throw Error("请重新预览。");
+      const reason = el("branch-setting-reason").value.trim();
+      if (!reason) throw Error("请填写采纳理由。");
+      const acknowledge_conflict = el("branch-setting-ack").checked;
+      if (preview.data.status === "CONFLICT" && !acknowledge_conflict) throw Error("请确认如何处理目标分支已有的设定。");
+      const payload = { ...preview.request, preview_sha256: preview.data.preview_sha256, reason, acknowledge_conflict };
+      const signature = JSON.stringify(payload);
+      if (state.pending?.signature !== signature) state.pending = { signature, key: crypto.randomUUID() };
+      let receipt;
+      try {
+        receipt = await api("branch_setting_apply", { ...payload, idempotency_key: state.pending.key });
+      } catch (error) {
+        if (["VIEW_DENIED", "UNAUTHENTICATED", "GRANT_REVOKED", "SETTING_PIN_CONFLICT"].includes(error.message)) {
+          clearBranchSettingPreview();
+        }
+        throw error;
+      }
+      clearBranchSettingPreview();
+      await loadSettings();
+      settingNotice(receipt.impact_count ? `已采纳设定，并建立 ${receipt.impact_count} 条引用核对。` : "已采纳所选设定。");
     }
 
     function chapterLabel({ volume, chapter, position, title } = {}) {
@@ -1425,6 +1565,7 @@
             details.append(node("p", row.verification.reason, "small quiet"), citedPassage(row.verification.evidence));
           }
           item.append(node("h4", label + " · " + chapterLabel(row.original.placement)), details);
+          if (result.can_read_publications) item.append(publishedSettingEvidence(row, impactScope()));
           if (writable && !["CLOSED", "SUPERSEDED"].includes(row.status)) {
             item.append(button("打开核对", () => run(async () => {
               await loadSettingImpacts({}, row.original.scene_id, row);
@@ -1728,6 +1869,10 @@
     }
 
     el("open-settings").onclick = openSettings;
+    el("load-branch-setting-sources").onclick = () => run(loadBranchSettingSources);
+    el("branch-setting-source").onchange = clearBranchSettingPreview;
+    el("preview-branch-setting").onclick = () => run(previewBranchSetting);
+    el("apply-branch-setting").onclick = () => run(applyBranchSetting);
     el("close-settings").onclick = closeSettings;
     settings.oncancel = (event) => { event.preventDefault(); closeSettings(); };
     el("settings-back").onclick = () => run(async () => {

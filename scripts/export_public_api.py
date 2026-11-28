@@ -15,6 +15,7 @@ sys.path[:0] = [str(ROOT / 'src'), str(ROOT / 'workshop/src'), str(ROOT)]
 from jsonschema import Draft202012Validator, FormatChecker
 
 from agent_workshop.server import TOOLS
+from scripts.desktop_capabilities import HTTP_ACTIONS, desktop_manifest
 from novel_factory.application.delegation import SCHEMAS
 from novel_factory.contracts.registry import _REGISTRY, _source
 from novel_factory.interfaces.delegation_stdio import _DESCRIPTIONS
@@ -39,15 +40,26 @@ def http_routes():
                      'source': source.as_posix(), 'handler': handler.name}
             parameters = re.findall(r'\{([^{}]+)\}', path)
             if parameters:
-                entry['pathParameters'] = {param: {'type': 'string', 'format': 'uuid'} for param in parameters}
-            if method == 'POST':
+                annotations = {arg.arg: getattr(arg.annotation, 'id', None) for arg in handler.args.args}
+                entry['pathParameters'] = {
+                    param: {'type': 'string', **({'format': 'uuid'} if annotations.get(param) == 'UUID' else {})}
+                    for param in parameters
+                }
+            if path in HTTP_ACTIONS:
+                actions = HTTP_ACTIONS[path]
+                entry['pathParameters']['action']['enum'] = sorted(actions)
+                entry['actions'] = {action: {'mcp': tool, 'schemaPointer': f'#/{tool}/inputSchema'}
+                                    for action, tool in sorted(actions.items())}
+            elif method == 'POST':
                 # Each handler validates its actual body or explicitly constructs a prepared request.
                 calls = [call for call in ast.walk(handler) if isinstance(call, ast.Call)
                          and isinstance(call.func, ast.Name)]
                 schema_call = next((c for c in calls if c.func.id == '_body'), None)
                 if schema_call is None:
-                    schema_call = next(c for c in calls if c.func.id == 'validate_contract'
-                                       and c.args[0].value != 'UUID')
+                    schema_call = next((c for c in calls if c.func.id == 'validate_contract'
+                                        and isinstance(c.args[0], ast.Constant) and c.args[0].value != 'UUID'), None)
+                    if schema_call is None:
+                        raise ValueError(f'POST endpoint has no exported input contract: {path}')
                     name, version = schema_call.args[0].value, schema_call.args[2].value
                 else:
                     name, version = (arg.value for arg in schema_call.args[1:3])
@@ -73,19 +85,21 @@ def catalog():
 
 def validate_examples(path, entries):
     examples = json.loads(path.read_text(encoding='utf-8'))
-    if examples.keys() != entries.keys():
-        raise ValueError('Example keys differ from the registered interfaces')
+    if not examples or examples.keys() - entries.keys():
+        raise ValueError('Example keys must refer to registered interfaces')
     for name, example in examples.items():
-        schema = entries[name].get('inputSchema', {'type': 'object', 'maxProperties': 0})
+        entry = entries[name]
+        bindings = example.get('pathBindings', {})
+        path_fields = entry.get('pathParameters', {})
+        path_schema = {'type': 'object', 'properties': path_fields,
+                       'required': list(path_fields), 'additionalProperties': False}
+        Draft202012Validator(path_schema, format_checker=FormatChecker()).validate(bindings)
+        schema = (entries[entry['actions'][bindings['action']]['mcp']]['inputSchema'] if 'actions' in entry
+                  else entry.get('inputSchema', {'type': 'object', 'maxProperties': 0}))
         validator = Draft202012Validator(schema, registry=_REGISTRY, format_checker=FormatChecker())
         errors = list(validator.iter_errors(example['request']))
         if errors:
             raise ValueError(f"{name}: {errors[0].message}")
-        path_fields = entries[name].get('pathParameters', {})
-        bindings = example.get('pathBindings', {})
-        path_schema = {'type': 'object', 'properties': path_fields,
-                       'required': list(path_fields), 'additionalProperties': False}
-        Draft202012Validator(path_schema, format_checker=FormatChecker()).validate(bindings)
         test_path, test_name = example['test'].split('::', 1)
         source = (ROOT / test_path).read_text(encoding='utf-8')
         functions = {node.name for node in ast.walk(ast.parse(source))
@@ -94,6 +108,7 @@ def validate_examples(path, entries):
             raise ValueError(f"{name}: source test no longer exists")
         if not isinstance(example['response'], dict):
             raise ValueError(f"{name}: expected a structured result")
+    return len(examples)
 
 
 def main():
@@ -102,19 +117,29 @@ def main():
     group.add_argument('--name', help='Print one tool or METHOD /path')
     group.add_argument('--output', type=Path, help='Write the complete catalog')
     group.add_argument('--check', type=Path, help='Compare a previously exported catalog')
+    group.add_argument('--desktop-output', type=Path, help='Write the desktop and MCP capability manifest')
     parser.add_argument('--examples', type=Path, help='Validate request schemas and source test references')
     args = parser.parse_args()
     if args.examples and not args.check:
         parser.error('--examples requires --check')
     entries = catalog()
+    if args.check or args.desktop_output:
+        paths = {entry['path'] for entry in entries.values() if entry['transport'] == 'http'}
+        desktop = desktop_manifest(ROOT, paths)
+        if args.desktop_output:
+            args.desktop_output.write_text(json.dumps(desktop, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
+            return
+        if json.loads((ROOT / 'docs/reference/desktop-mcp.json').read_text(encoding='utf-8')) != desktop:
+            parser.exit(1, 'Desktop and MCP capability manifest differs from the current routes and schemas\n')
+        print(f'{len(desktop["operations"])} desktop and MCP capabilities match')
     if args.check:
         saved = json.loads(args.check.read_text(encoding='utf-8'))
         if saved != entries:
             changed = sorted(name for name in saved.keys() | entries.keys() if saved.get(name) != entries.get(name))
             parser.exit(1, 'Interface drift: ' + ', '.join(changed) + '\n')
         if args.examples:
-            validate_examples(args.examples, entries)
-            print(f'{len(entries)} example requests and originating tests match')
+            count = validate_examples(args.examples, entries)
+            print(f'{count} recorded example requests and originating tests match')
         print(f'{len(entries)} registered interfaces match')
         return
     if args.name and args.name not in entries:

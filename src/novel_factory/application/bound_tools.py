@@ -6,7 +6,9 @@ from uuid import uuid4
 from novel_factory.domain.errors import DomainError
 
 from .audit_log import LogService
-from .tool_catalog import _TOOLS, _VALIDATORS, AUTHOR_DRAFT_OPERATIONS, LIBRARY_OPERATIONS, WORKSPACE_BACKUP_OPERATIONS
+from .tool_catalog import (
+    AUTHOR_DRAFT_OPERATIONS, LIBRARY_OPERATIONS, PROJECT_TOOL_METHODS, WORKSPACE_BACKUP_OPERATIONS, _TOOLS, _VALIDATORS,
+)
 
 _METHODS = {
     "nf_harness_metrics": "creative_metrics",
@@ -23,12 +25,7 @@ _METHODS = {
     "nf_query_batch": "query_batch",
     "nf_review_material": "review_material",
     "nf_artifact_put": "artifact_put",
-    "nf_project_queue_intake": "change_queue_intake",
-    "nf_project_task_priority": "change_task_priority",
-    "nf_project_branch_fork": "create_project_fork",
-    "nf_project_branch_archive": "archive_project_branch",
-    "nf_project_completion_prepare": "prepare_project_completion",
-    "nf_project_completion_decide": "decide_project_completion",
+    **PROJECT_TOOL_METHODS,
 }
 
 
@@ -41,10 +38,6 @@ def _dispatch(runtime, name, arguments):
         return getattr(runtime.workspace_backup(), WORKSPACE_BACKUP_OPERATIONS[name])(**arguments)
     if name in {"nf_project_status", "nf_resume_project"}:
         return runtime.project(resume=name == "nf_resume_project")
-    if name == "nf_project_task_cancel":
-        return runtime.cancel_project_task(**arguments)
-    if name == "nf_project_plan_adopt":
-        return runtime.adopt_project_plan(**arguments)
     if name.startswith("nf_harness_instruction_"):
         return runtime.adaptive_instruction_call(name, **arguments)
     if name.startswith("nf_harness_agent_"):

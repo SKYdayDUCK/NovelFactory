@@ -6,7 +6,8 @@ from sqlalchemy import func, select, tuple_
 
 from novel_factory.application.authorization import Principal
 from novel_factory.application.kernel import require, world_ref
-from novel_factory.application.library_settings import setting_scope, setting_version, source_material
+from novel_factory.application.library_settings import allows_dossier, setting_scope, setting_version, source_material
+from novel_factory.application.publication_impacts import published_passages
 from novel_factory.application.world_drafts import allows_editorial_branch
 from novel_factory.domain.canonical import fingerprint
 from novel_factory.domain.reconciliation import span_for
@@ -133,12 +134,23 @@ class SettingImpactDesk:
                 "next_impact": next_impact,
                 "scenes": scenes,
                 "can_edit": can_edit,
+                "can_read_publications": allows_dossier(desk.authorize(repo)),
                 "scene": desk.read(scene_id=_id(scene_id)) if scene_id else None,
                 "assignees": [
                     {key: row[key] for key in ("grant_id", "principal_id", "role_id")}
                     for row in candidates if _licensed_assignee(row, scope["branch_id"])
                 ],
             }
+
+    def publications(self, universe_id, setting_id, target_membership_id, impact_id, cursor=None, limit=10):
+        with self.kernel.objects.lock(), self.kernel.db.uow(write=False, repeatable_read=True) as repo:
+            universe, entry, desk, scope = self._scope(repo, universe_id, setting_id, target_membership_id)
+            impact = repo.one("library_setting_impacts", {**scope, "setting_id": entry["setting_id"],
+                                                           "impact_id": _id(impact_id)})
+            require(impact, "VIEW_DENIED", "Setting impact unavailable")
+            for name in ("from_version_id", "to_version_id"):
+                self._version(repo, universe, entry, impact[name])
+            return published_passages(repo, desk, impact["original"], cursor, int(limit))
 
     def record(self, universe_id, setting_id, target_membership_id, **request):
         with self.kernel.db.uow() as repo:

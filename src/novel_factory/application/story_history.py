@@ -3,6 +3,7 @@
 from ..domain.temporal import point_key
 
 SETTING_IMPACT_TOPICS = {
+    "author.branch_setting_adopted": ("从分支采纳设定条目", None),
     "author.setting_usage_recorded": ("登记设定引用段落", None),
     "author.setting_impacts_opened": ("登记采纳新版的受影响段落", None),
     "author.setting_impact_assign": ("分派设定核对", None),

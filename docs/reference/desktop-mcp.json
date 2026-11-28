@@ -1,0 +1,561 @@
+{
+  "schema_version": 1,
+  "operations": {
+    "backup.list": {
+      "http": "/api/v1/workspace-backup/list",
+      "mcp": "nf_workspace_backup_list",
+      "binding": "workspace_backup",
+      "credential": "operator",
+      "input_schema_sha256": "36cb828091be8ad7ccf99d302bb5c96c0d0dc9ecc4252c4d42a6deac3aff9c6f"
+    },
+    "backup.read": {
+      "http": "/api/v1/workspace-backup/read",
+      "mcp": "nf_workspace_backup_read",
+      "binding": "workspace_backup",
+      "credential": "operator",
+      "input_schema_sha256": "86959ba105409daa2ec836623810e0a642462477b9ab9e63e8ab64f453031335"
+    },
+    "backup.resume": {
+      "http": "/api/v1/workspace-backup/resume",
+      "mcp": "nf_workspace_backup_resume",
+      "binding": "workspace_backup",
+      "credential": "operator",
+      "input_schema_sha256": "86959ba105409daa2ec836623810e0a642462477b9ab9e63e8ab64f453031335"
+    },
+    "backup.start": {
+      "http": "/api/v1/workspace-backup/start",
+      "mcp": "nf_workspace_backup_start",
+      "binding": "workspace_backup",
+      "credential": "operator",
+      "input_schema_sha256": "8e24794ee371f3225ff21ea68ad3327f5005071a23047a51a187aa15b90412d2"
+    },
+    "library.branchApply": {
+      "http": "/api/v1/library/branch_scene_apply",
+      "mcp": "nf_library_branch_scene_apply",
+      "binding": "library",
+      "credential": "session",
+      "input_schema_sha256": "ce13a549e9de846418e67e44db21c2e3cf49c5f287918907defcbb3b84cfc3b8"
+    },
+    "library.branchCompare": {
+      "http": "/api/v1/library/branch_scene_compare",
+      "mcp": "nf_library_branch_scene_compare",
+      "binding": "library",
+      "credential": "session",
+      "input_schema_sha256": "50375d698b0324a6654d91d9bd5b3419959a922f1b8ed64c96f7a74304e29b75"
+    },
+    "library.branchScopes": {
+      "http": "/api/v1/library/branch_scene_scopes",
+      "mcp": "nf_library_branch_scene_scopes",
+      "binding": "library",
+      "credential": "session",
+      "input_schema_sha256": "c71aadfcb8c7802553c53bd9873b2d655ed47dc2dcba4d0c691d4383aa75e476"
+    },
+    "library.branch_setting_apply": {
+      "http": "/api/v1/library/branch_setting_apply",
+      "mcp": "nf_library_branch_setting_apply",
+      "binding": "library",
+      "credential": "session",
+      "input_schema_sha256": "f3f39b5f2add9c194f1f0d2e54d0384a54dd815604d96cb96061ae6fc1756bee"
+    },
+    "library.branch_setting_preview": {
+      "http": "/api/v1/library/branch_setting_preview",
+      "mcp": "nf_library_branch_setting_preview",
+      "binding": "library",
+      "credential": "session",
+      "input_schema_sha256": "50e740cd188a135739b49046863f2a1418fa661829ba2bb0c49ec375f9455444"
+    },
+    "library.list": {
+      "http": "/api/v1/library/list",
+      "mcp": "nf_library_list",
+      "binding": "library",
+      "credential": "session",
+      "input_schema_sha256": "5c7bf34c35fe0d70a0fa482a44bc385df512a2a0ca95be1389d3dae4116c1a5d"
+    },
+    "library.query": {
+      "http": "/api/v1/library/query",
+      "mcp": "nf_library_query",
+      "binding": "library",
+      "credential": "session",
+      "input_schema_sha256": "696607c2394d073f32664c2c177bc47ae2dc1d64e9d882183a0cc10ed99de797"
+    },
+    "library.search": {
+      "http": "/api/v1/library/search",
+      "mcp": "nf_library_search",
+      "binding": "library",
+      "credential": "session",
+      "input_schema_sha256": "d848ba591bfe5b617dce2e1bd6d63deccaa691ef7f43d2d80371cccfb0c33f2b"
+    },
+    "library.search_read": {
+      "http": "/api/v1/library/search_read",
+      "mcp": "nf_library_search_read",
+      "binding": "library",
+      "credential": "session",
+      "input_schema_sha256": "18a30c7c23e8d8ed364f74574418e120c448e5f979d8712aeaac25337ee3a433"
+    },
+    "library.settingRead": {
+      "http": "/api/v1/library/setting_read",
+      "mcp": "nf_library_setting_read",
+      "binding": "library",
+      "credential": "session",
+      "input_schema_sha256": "1233d10189a7faf00e345db63cfa0e25d9fb112f0b82f57a5c0b951411289bb0"
+    },
+    "library.setting_impact_review": {
+      "http": "/api/v1/library/setting_impact_review",
+      "mcp": "nf_library_setting_impact_review",
+      "binding": "library",
+      "credential": "session",
+      "input_schema_sha256": "526175d5d501a89c280642be9575b70e7c5ab9394ae01edff8735e9c4b38d4e0"
+    },
+    "library.setting_impacts": {
+      "http": "/api/v1/library/setting_impacts",
+      "mcp": "nf_library_setting_impacts",
+      "binding": "library",
+      "credential": "session",
+      "input_schema_sha256": "44466f3107635fb44142c5c6444c11423cffe108a86a36913e489e3d4195d799"
+    },
+    "library.setting_publications": {
+      "http": "/api/v1/library/setting_publications",
+      "mcp": "nf_library_setting_publications",
+      "binding": "library",
+      "credential": "session",
+      "input_schema_sha256": "ddfabd8c6e72e1d83f4222ac56268834b636988f61a8791d6184cb940d5eb611"
+    },
+    "library.setting_usage_record": {
+      "http": "/api/v1/library/setting_usage_record",
+      "mcp": "nf_library_setting_usage_record",
+      "binding": "library",
+      "credential": "session",
+      "input_schema_sha256": "bdf9f5f48242929b68460d01f7623682edac617389da697f530cd97d954fa243"
+    },
+    "library.settings": {
+      "http": "/api/v1/library/settings",
+      "mcp": "nf_library_settings",
+      "binding": "library",
+      "credential": "session",
+      "input_schema_sha256": "a7d8d461c3700ea49b2eee46ac26eb772132e24e372bbadedff5b99ddccacd03"
+    },
+    "library.subjects": {
+      "http": "/api/v1/library/subjects",
+      "mcp": "nf_library_subjects",
+      "binding": "library",
+      "credential": "session",
+      "input_schema_sha256": "74535b907bc6c2e6a834cec97caad7c52532fc99930c6382d16fb3bc3a52bbb8"
+    },
+    "library.update": {
+      "http": "/api/v1/library/update",
+      "mcp": "nf_library_update",
+      "binding": "library",
+      "credential": "session",
+      "input_schema_sha256": "b7e7d9eb2298671d82f2a8e8e3f62da9153d33b517c25c5c835ab60d455a872c"
+    },
+    "production.branchArchive": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/production/branch_archive",
+      "mcp": "nf_project_branch_archive",
+      "binding": "project",
+      "credential": "operator",
+      "input_schema_sha256": "bd487430b31ac2e3c8a021c2f11bcbfbe6016964ec20570c8a1fc732f579f269"
+    },
+    "production.branchFork": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/production/branch_fork",
+      "mcp": "nf_project_branch_fork",
+      "binding": "project",
+      "credential": "operator",
+      "input_schema_sha256": "e1ad489e457791611ac24513116ca078bb4847497a9a81feb12bd49cafef3c49"
+    },
+    "production.completionDecide": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/production/completion_decide",
+      "mcp": "nf_project_completion_decide",
+      "binding": "project",
+      "credential": "operator",
+      "input_schema_sha256": "b9d96477a2e26c16d4555180a72d834e749b91a4ba81addf3eee012c6e2e6db0"
+    },
+    "production.completionPrepare": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/production/completion_prepare",
+      "mcp": "nf_project_completion_prepare",
+      "binding": "project",
+      "credential": "operator",
+      "input_schema_sha256": "05977b04044d9a1bf872a700e1508acd7e15cbe6b48854e315fde97316c88636"
+    },
+    "production.planAdopt": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/production/plan_adopt",
+      "mcp": "nf_project_plan_adopt",
+      "binding": "project",
+      "credential": "operator",
+      "input_schema_sha256": "cef2533d6261a7e56ed2b58ec13b4681f19d64f316b63b6c9724480d1be4166f"
+    },
+    "production.queueIntake": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/production/queue_intake",
+      "mcp": "nf_project_queue_intake",
+      "binding": "project",
+      "credential": "operator",
+      "input_schema_sha256": "1926cc215de0ce5da6a2b8a00a45bcc378bb4b345585ccbd98fa2a2233e2e1a8"
+    },
+    "production.resume": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/production/resume",
+      "mcp": "nf_resume_project",
+      "binding": "project",
+      "credential": "operator",
+      "input_schema_sha256": "d746974fa9afd5e951f76f9af38954b0ad7f436f2120dc974da65e5ee39f856f"
+    },
+    "production.taskCancel": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/production/task_cancel",
+      "mcp": "nf_project_task_cancel",
+      "binding": "project",
+      "credential": "operator",
+      "input_schema_sha256": "4a1d911105e496c64c8e98f982cab58a5bef40f72654a292e10415f463e83638"
+    },
+    "production.taskPriority": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/production/task_priority",
+      "mcp": "nf_project_task_priority",
+      "binding": "project",
+      "credential": "operator",
+      "input_schema_sha256": "3e83d9a73dc6d036a52b05b732bb2fb6d78ba55587e371820ca5590d45f4fd52"
+    },
+    "scene.bookmarkList": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/scene-draft/bookmark_list",
+      "mcp": "nf_scene_draft_bookmark_list",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "141f9e3a1bcedb2c1294692e2ac4827f85ad2403287b15f98193ff4c42d3b0ed"
+    },
+    "scene.bookmarkRemove": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/scene-draft/bookmark_remove",
+      "mcp": "nf_scene_draft_bookmark_remove",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "060cd074c24cbd8eed3de43abb2b5da3707d3e0f6d929a6f5dd265890e152fb4"
+    },
+    "scene.bookmarkSave": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/scene-draft/bookmark_save",
+      "mcp": "nf_scene_draft_bookmark_save",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "90fd0a3c4fb645e321850af0bb0e100bca5959491621b54506ed0a3ba969e831"
+    },
+    "scene.checkpointList": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/scene-draft/checkpoint_list",
+      "mcp": "nf_scene_draft_checkpoint_list",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "8e7341c20d1eb376f526d3993727a5d7e4edf69c0b7ea3ebb3da3a33b21200bc"
+    },
+    "scene.checkpointRead": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/scene-draft/checkpoint_read",
+      "mcp": "nf_scene_draft_checkpoint_read",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "d327ef73322185e6e32e4b353d4cbdec55d0ceabf6dca5149e9d5bdd19ac40db"
+    },
+    "scene.checkpointSave": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/scene-draft/checkpoint_save",
+      "mcp": "nf_scene_draft_checkpoint_save",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "6bd6cf51a14e75068614cdb2069316dfd2dc784ab903d385ed8a6d6239713fcd"
+    },
+    "scene.compare": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/scene-draft/compare",
+      "mcp": "nf_scene_draft_compare",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "d717650fb03d01eb4d9d58f8368ca4718f129632699bfa606b8f380ebaa938b8"
+    },
+    "scene.list": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/scene-draft/list",
+      "mcp": "nf_scene_draft_list",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "b9d7fcd73a70053450f325aa4100949ade2f6cabf94f8e42abeee6a7fd072a83"
+    },
+    "scene.read": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/scene-draft/read",
+      "mcp": "nf_scene_draft_read",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "83d099871455831246788873a297cf665c7c8b6a80e42eaa5a56252ad481a45c"
+    },
+    "scene.replaceApply": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/scene-draft/replace_apply",
+      "mcp": "nf_scene_draft_replace_apply",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "ef69bfd9336d06cf41873414d296c64662b284477e452147b3f676a9adc5c86b"
+    },
+    "scene.replacePreview": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/scene-draft/replace_preview",
+      "mcp": "nf_scene_draft_replace_preview",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "3b3e5806bb63121032c5bf0486325d06df6f6b8c0cdbf1b3231ab6bdf49dcee7"
+    },
+    "scene.replaceUndo": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/scene-draft/replace_undo",
+      "mcp": "nf_scene_draft_replace_undo",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "ce8c8979aa4d05e989664176adb6039c9a4abad8b2aeb1d66e9cdef5f10c8110"
+    },
+    "scene.structureApply": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/scene-draft/structure_apply",
+      "mcp": "nf_scene_draft_structure_apply",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "aafa02f8062d6719b648629bbe0ae45dc12f2b52e5ef0f1b296b1a9145c9de35"
+    },
+    "scene.structurePreview": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/scene-draft/structure_preview",
+      "mcp": "nf_scene_draft_structure_preview",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "2a19d89193d520dd8d4b8a6ad53a43bddc9a1d5b213ecbf793fa3e76418f5f9e"
+    },
+    "scene.structureRead": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/scene-draft/structure_read",
+      "mcp": "nf_scene_draft_structure_read",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "8c2574ce37d138a76d5659f69012a8e95affc2b2ee8345e986f6b364ad6ba878"
+    },
+    "scene.submit": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/scene-draft/submit",
+      "mcp": "nf_scene_draft_submit",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "d378e8210dd6207490b4a324b66b29c81dcf7ac77ff418c82e778353bdb14068"
+    },
+    "world.activity": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/world-draft/activity",
+      "mcp": "nf_world_draft_activity",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "d746974fa9afd5e951f76f9af38954b0ad7f436f2120dc974da65e5ee39f856f"
+    },
+    "world.atlas_entity": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/world-draft/atlas_entity",
+      "mcp": "nf_world_draft_atlas_entity",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "51bd5232e952f03cf927507390a2cb47d534ff9875372f1d8d7da6e51dbd93e9"
+    },
+    "world.atlas_event": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/world-draft/atlas_event",
+      "mcp": "nf_world_draft_atlas_event",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "648097059b5fc0feb58b2ce522e11d644926e106c507974e7703b65852b64f09"
+    },
+    "world.atlas_neighbors": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/world-draft/atlas_neighbors",
+      "mcp": "nf_world_draft_atlas_neighbors",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "3ce2520f87066ca49057bb704ab97887568ce79f886596411f39c680b2a84764"
+    },
+    "world.atlas_versions": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/world-draft/atlas_versions",
+      "mcp": "nf_world_draft_atlas_versions",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "454906b23d6ab98adef5f67da88c1d1361892c765d3dc71dc3e74f0ffd68793a"
+    },
+    "world.compare": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/world-draft/compare",
+      "mcp": "nf_world_draft_compare",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "b3fc1fa9a3a687a6a75036fc4afad1352b1f894d5d1cb61326c8ee5d17287234"
+    },
+    "world.evidence": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/world-draft/evidence",
+      "mcp": "nf_world_draft_evidence",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "b3fed1bab7ecb317454af2310fcf8425182d8cc0d348c1ab266c83eba4d2d1ca"
+    },
+    "world.genreApply": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/world-draft/genre_apply",
+      "mcp": "nf_world_draft_genre_apply",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "f4cb7344ff3d491313d83092ce0cfcc97f611557661503cce05bb8f4507fa30c"
+    },
+    "world.genrePreview": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/world-draft/genre_preview",
+      "mcp": "nf_world_draft_genre_preview",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "5fa6af47890f6f9be7f414504d12f1798a083906003464a79e057991a7d45717"
+    },
+    "world.genreRead": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/world-draft/genre_read",
+      "mcp": "nf_world_draft_genre_read",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "cb5ce2679920e36ddd60a63de7bb1d696f686cdfaedebfdb289e9a67a253b829"
+    },
+    "world.history": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/world-draft/history",
+      "mcp": "nf_world_draft_history",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "ea88c38c1f259b3c708d2244a68356012974ac920b7f36eeaf998ef8aad88984"
+    },
+    "world.importApply": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/world-draft/import_apply",
+      "mcp": "nf_world_draft_import_apply",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "164ad9d05aa713a843d2b0ad1c15869c9a3705d41e90f5ebda47b0d818e387ac"
+    },
+    "world.importExtractionReview": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/world-draft/import_extraction_review",
+      "mcp": "nf_world_draft_import_extraction_review",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "a8ad16f9db1ac85cf0f9a6a38bd58f1f125417e52901b0cdaa0cf7380f549e16"
+    },
+    "world.importExtractions": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/world-draft/import_extractions",
+      "mcp": "nf_world_draft_import_extractions",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "110ea355c02f5104d54112d152bfe2992dffd39d054a665962edc0f0515e338a"
+    },
+    "world.importPreview": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/world-draft/import_preview",
+      "mcp": "nf_world_draft_import_preview",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "e40f4a69a666c8978da4b626649543bd95ffd730d9726f31a9502e8bff1466fd"
+    },
+    "world.importRebase": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/world-draft/import_rebase",
+      "mcp": "nf_world_draft_import_rebase",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "c75eb802f0eb21ad9fdd51ba0e107d7fc83be925fd2c101fbfa97b464b03a60f"
+    },
+    "world.importStage": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/world-draft/import_stage",
+      "mcp": "nf_world_draft_import_stage",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "b466a4cc77530c79284908c5e82e5f064ab311033f249e19f11c4b1d26b1dfee"
+    },
+    "world.importStatus": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/world-draft/import_status",
+      "mcp": "nf_world_draft_import_status",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "7d8dbc7e07e31ca4e2b32703f9708994ad333ef8f36e11f627179b930e8c4efd"
+    },
+    "world.importWithdraw": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/world-draft/import_withdraw",
+      "mcp": "nf_world_draft_import_withdraw",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "fe6add035f6f33516ea88a40282a4b02e098ed9a812ece17c46b4adb65ddd19d"
+    },
+    "world.importWithdrawPreview": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/world-draft/import_withdraw_preview",
+      "mcp": "nf_world_draft_import_withdraw_preview",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "2d6406f591b772624ffff3573ffc72a3aac41dbbbce6c499d7e6782e200eca8a"
+    },
+    "world.planPreview": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/world-draft/plan_preview",
+      "mcp": "nf_world_draft_plan_preview",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "d8b17a08a47a4f5485a47739dfdaae7610fe3e1706e7a4baa8761ceb685b7129"
+    },
+    "world.planSubmit": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/world-draft/plan_submit",
+      "mcp": "nf_world_draft_plan_submit",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "e93f98af7d6107f640651c62eb1e00d998181bb24af8d9b67a90d305031f43d5"
+    },
+    "world.publicationExport": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/world-draft/publication_export",
+      "mcp": "nf_world_draft_publication_export",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "39524c8c576b8ea1a182d5cf482a18a45f18c86ed2fbb85940ff684d7a39e585"
+    },
+    "world.publicationList": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/world-draft/publication_list",
+      "mcp": "nf_world_draft_publication_list",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "477be46320b793408fb2cd234b90a23acff248e9e023456b26e1ec5a9c96d09f"
+    },
+    "world.publicationRead": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/world-draft/publication_read",
+      "mcp": "nf_world_draft_publication_read",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "cfe2412e95ad9059bfb72f0add995ed97f41fb7d59b754415a34c612a4061024"
+    },
+    "world.publicationRecord": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/world-draft/publication_record",
+      "mcp": "nf_world_draft_publication_record",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "66bf7b2203fbcf893dcc149dbc876029f3d00e1df5a67cfe31ff751a0cbf3100"
+    },
+    "world.publicationSchedule": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/world-draft/publication_schedule",
+      "mcp": "nf_world_draft_publication_schedule",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "605d44d0c246152d2b5e44994d846c52b8d6762dc102169b279ecb448a2ebc82"
+    },
+    "world.query": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/world-draft/query",
+      "mcp": "nf_world_draft_query",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "be21b4fb2acb7285ea026ea1954fb18992cec8a0528ef26febfbf06d7bbac852"
+    },
+    "world.read": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/world-draft/read",
+      "mcp": "nf_world_draft_read",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "3f0bc6f62cf567e4327bbabb0a418347cd277c1b98a4d4dea794b4de4aaf9217"
+    },
+    "world.search": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/world-draft/search",
+      "mcp": "nf_world_draft_search",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "0f993e5ccaf120b07641943c4951ddcf67a91acfd032677b1e7b7892080a6ab4"
+    },
+    "world.subjects": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/world-draft/subjects",
+      "mcp": "nf_world_draft_subjects",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "2ad6957ca07baf79006bc5d227e8ec45e3a5ca0ea71d76970dacd42c6bb5c72a"
+    },
+    "world.submit": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/world-draft/submit",
+      "mcp": "nf_world_draft_submit",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "dec7bb65ad9c88da30487af567ecd3e2f0e9fc2354995a5355142c92267ff128"
+    },
+    "world.workflow": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/world-draft/workflow",
+      "mcp": "nf_world_draft_workflow",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "d746974fa9afd5e951f76f9af38954b0ad7f436f2120dc974da65e5ee39f856f"
+    }
+  },
+  "session_operations": {
+    "connect": "world.read"
+  }
+}

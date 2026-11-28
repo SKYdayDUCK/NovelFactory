@@ -169,6 +169,7 @@ constexpr std::pair<std::string_view, std::wstring_view> serviceRoutes[] = {
     {"library.subjects", L"/api/v1/library/subjects"}, {"library.query", L"/api/v1/library/query"},
     {"library.settings", L"/api/v1/library/settings"}, {"library.settingRead", L"/api/v1/library/setting_read"},
     {"library.setting_impacts", L"/api/v1/library/setting_impacts"},
+    {"library.setting_publications", L"/api/v1/library/setting_publications"},
     {"library.setting_usage_record", L"/api/v1/library/setting_usage_record"},
     {"library.setting_impact_review", L"/api/v1/library/setting_impact_review"},
     {"library.search", L"/api/v1/library/search"},
@@ -176,6 +177,8 @@ constexpr std::pair<std::string_view, std::wstring_view> serviceRoutes[] = {
     {"library.branchScopes", L"/api/v1/library/branch_scene_scopes"},
     {"library.branchCompare", L"/api/v1/library/branch_scene_compare"},
     {"library.branchApply", L"/api/v1/library/branch_scene_apply"},
+    {"library.branch_setting_preview", L"/api/v1/library/branch_setting_preview"},
+    {"library.branch_setting_apply", L"/api/v1/library/branch_setting_apply"},
 };
 
 struct Pending {

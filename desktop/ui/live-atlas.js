@@ -455,10 +455,13 @@
     graphCache = null;
   }
 
+  const atlasOperations = { versions: "world.atlas_versions", entity: "world.atlas_entity",
+    event: "world.atlas_event", neighbors: "world.atlas_neighbors" };
+
   async function atlasDetail(kind, args = {}) {
     if (!worldRef) throw Error("WORKSPACE_NOT_CONNECTED");
     const ref = worldRef;
-    const result = await request("world.atlas_" + kind, { world_ref: ref, ...args });
+    const result = await request(atlasOperations[kind], { world_ref: ref, ...args });
     if (ref !== worldRef) return null;
     if (kind !== "versions") assertRef(result.world_ref, ref);
     if (kind === "entity" || kind === "neighbors") for (const subject of result.subjects ?? []) registerSubject(subject);
