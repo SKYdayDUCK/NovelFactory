@@ -144,7 +144,7 @@ def main():
                         help="Release this stdio process's unused database connections after this idle period")
     args = parser.parse_args()
     try:
-        asyncio.run(serve(read_private_config(args.binding), character_only=args.character_only,
+        asyncio.run(serve(read_private_config(args.binding, 262144), character_only=args.character_only,
                           idle_db_seconds=args.idle_db_seconds))
     except KeyboardInterrupt:
         return

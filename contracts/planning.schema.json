@@ -254,6 +254,9 @@
               "minLength": 1,
               "maxLength": 20000
             },
+            "at": {
+              "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/StoryPoint"
+            },
             "expected_value": {
               "$ref": "https://novel-factory.example/contracts/2.1/temporal_concurrency.schema.json#/$defs/RelationValue"
             }
@@ -283,6 +286,9 @@
               "minLength": 1,
               "maxLength": 64
             },
+            "at": {
+              "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/StoryPoint"
+            },
             "quantity": {
               "type": "string",
               "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]+)?$"
@@ -311,6 +317,41 @@
             "kind",
             "event_ref"
           ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"const": "EVENT_BEFORE"},
+            "event_ref": {"$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/EventRef"},
+            "before": {"$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/StoryPoint"}
+          },
+          "required": ["kind", "event_ref", "before"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"const": "BELIEF_EQUALS"},
+            "actor_id": {"$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/UUID"},
+            "subject_id": {"$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/UUID"},
+            "predicate": {"type": "string", "minLength": 1, "maxLength": 20000},
+            "expected_value": {"$ref": "https://novel-factory.example/contracts/2.1/temporal_concurrency.schema.json#/$defs/RelationValue"},
+            "at": {"$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/StoryPoint"},
+            "intent": {"enum": ["ACCURATE", "INTENTIONAL_MISBELIEF"]}
+          },
+          "required": ["kind", "actor_id", "subject_id", "predicate", "expected_value", "at", "intent"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"const": "RULE_IN_FORCE"},
+            "subject_id": {"$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/UUID"},
+            "rule_id": {"$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/UUID"},
+            "at": {"$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/StoryPoint"}
+          },
+          "required": ["kind", "subject_id", "rule_id", "at"],
           "additionalProperties": false
         }
       ]

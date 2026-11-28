@@ -20,6 +20,7 @@ from sqlalchemy import create_engine, inspect, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 
+from novel_factory.domain.canonical import fingerprint
 from novel_factory.domain.errors import DomainError
 from novel_factory.infrastructure.objects import ObjectStore
 from novel_factory.orchestration.tasks import MAINTENANCE_GATE, TaskService, mutation_gate
@@ -56,7 +57,7 @@ def database_snapshot(conn) -> dict:
     return result
 
 
-def fence_recovered_tasks(engine, object_store, *, tables=None):
+def fence_recovered_tasks(engine, object_store, *, tables=None, on_complete=None):
     """Fence a verified isolated restore before starting any API or workers.
 
     Works for a logical restore and a physically recovered cluster. Unknown
@@ -71,8 +72,12 @@ def fence_recovered_tasks(engine, object_store, *, tables=None):
     with engine.begin() as conn:
         mutation_gate(conn)
         task_table, calls, outbox = tables["tasks"], tables["call_attempts"], tables["outbox"]
-        rows = conn.execute(select(task_table).where(task_table.c.state.not_in(
-            ["ACCEPTED", "CANCELLED", "FAILED"])).order_by(task_table.c.task_id).with_for_update()).mappings().all()
+        t = task_table.c
+        # Select only fields understood by the fence. A verified older backup
+        # can precede additive queue metadata and still needs its leases fenced.
+        rows = conn.execute(select(t.task_id, t.generation, t.state, t.context_bundle_id,
+                                   t.dependency_fingerprint).where(t.state.not_in(
+            ["ACCEPTED", "CANCELLED", "FAILED"])).order_by(t.task_id).with_for_update()).mappings().all()
         # The partner database may have retained later receipts. Keep same-key
         # reconciliation readable but stop newly accepted Workshop operations.
         if inspect(conn).has_table("nf_delegation_installations"):
@@ -109,6 +114,8 @@ def fence_recovered_tasks(engine, object_store, *, tables=None):
         conn.execute(calls.update().where(calls.c.state == "SENT").values(state="UNKNOWN"))
         conn.execute(outbox.update().where(outbox.c.state == "DELIVERING").values(
             state="PENDING", generation=outbox.c.generation + 1, lease_owner=None, lease_expiry=None))
+        if on_complete is not None:
+            on_complete(conn, fenced)
     return fenced
 
 
@@ -122,28 +129,34 @@ class BackupService:
     def validate_connection_target(url):
         """Fail before connecting if Python and libpq tools could disagree.
 
-        This finite recovery interface supports one explicit TCP endpoint,
-        user and database, plus the SSL options reproduced by _pg_env. It
-        deliberately rejects service files, hostaddr overrides, multi-host or
-        socket routing and connection-string database names. The caller's
-        process environment is never edited, including in a threaded service.
+        Both clients receive one explicit TCP endpoint or absolute Unix socket
+        directory, a port, a user and a database. A socket is specified only
+        in the URL query. Mixing authority and query routing is ambiguous.
         """
         try:
             url = make_url(url)
-            explicit = (url.get_backend_name() == "postgresql" and url.host and url.username
-                        and url.database and url.port is not None and 1 <= url.port <= 65535)
+            explicit = url.get_backend_name() == "postgresql" and url.username and url.database
         except (ArgumentError, TypeError, ValueError):
             raise DomainError("BACKUP_TARGET_AMBIGUOUS", "Recovery requires an explicit PostgreSQL connection target") from None
         if not explicit:
-            raise DomainError("BACKUP_TARGET_AMBIGUOUS", "Recovery requires explicit PostgreSQL host, port, user and database")
-        if any(mark in url.host for mark in (",", "/", "\\")) or any(char.isspace() for char in url.host):
-            raise DomainError("BACKUP_TARGET_AMBIGUOUS", "Recovery supports one explicit TCP host")
+            raise DomainError("BACKUP_TARGET_AMBIGUOUS", "Recovery requires an explicit PostgreSQL user and database")
         if "=" in url.database or "://" in url.database or "\x00" in url.database:
             raise DomainError("BACKUP_TARGET_AMBIGUOUS", "A recovery database name must not be a connection string")
         allowed = {"sslmode", "sslrootcert", "sslcert", "sslkey"}
+        if url.host is None and url.port is None:
+            directory, port = url.query.get("host"), url.query.get("port")
+            if (os.name == "nt" or not isinstance(directory, str) or not directory.startswith("/")
+                    or any(mark in directory for mark in (",", "\\", "\x00"))
+                    or not isinstance(port, str) or not port.isascii() or not port.isdecimal()
+                    or len(port) > 5 or not 1 <= int(port) <= 65535):
+                raise DomainError("BACKUP_TARGET_AMBIGUOUS", "Recovery requires one absolute Unix socket directory and explicit port")
+            allowed.update(("host", "port"))
+        elif (not url.host or url.port is None or not 1 <= url.port <= 65535
+              or any(mark in url.host for mark in (",", "/", "\\", "\x00")) or any(char.isspace() for char in url.host)):
+            raise DomainError("BACKUP_TARGET_AMBIGUOUS", "Recovery requires one explicit TCP host and port")
         if any(key not in allowed or not isinstance(value, str) or not value
                for key, value in url.query.items()):
-            raise DomainError("BACKUP_TARGET_AMBIGUOUS", "Recovery URL options must be explicitly supported single SSL values")
+            raise DomainError("BACKUP_TARGET_AMBIGUOUS", "Recovery URL options must be supported single values")
         if any(os.environ.get(key) for key in ("PGHOSTADDR", "PGSERVICE", "PGSERVICEFILE")):
             raise DomainError("BACKUP_TARGET_AMBIGUOUS", "Remove ambient PostgreSQL hostaddr/service routing before recovery")
         return url
@@ -154,7 +167,7 @@ class BackupService:
         env = os.environ.copy()
         for key in ("PGHOSTADDR", "PGSERVICE", "PGSERVICEFILE", "PGOPTIONS"):
             env.pop(key, None)
-        env.update({"PGHOST": url.host, "PGPORT": str(url.port),
+        env.update({"PGHOST": url.host or url.query["host"], "PGPORT": str(url.port or url.query["port"]),
                     "PGUSER": url.username, "PGDATABASE": url.database,
                     "PGCONNECT_TIMEOUT": "10", "PGAPPNAME": "novel_factory_backup"})
         if url.password:
@@ -222,9 +235,15 @@ class BackupService:
                 manifest["database_snapshot"] = database_snapshot(conn)
                 object_rows = conn.execute(text("SELECT hash, size FROM nf_objects ORDER BY hash")).mappings().all()
                 conn.commit()
-                result = self._tool("pg_dump", ["--format=custom", "--no-owner", "--no-acl", "--file", str(dest / "database.dump")], self.engine.url)
+                result = self._tool("pg_dump", ["--format=custom", "--no-owner", "--no-acl",
+                                    "--exclude-schema=nf_backup_maintenance", "--file", str(dest / "database.dump")], self.engine.url)
                 with (dest / "database.dump").open("r+b") as stream:
                     os.fsync(stream.fileno())
+                # The durable dump and object IDs now describe one cutoff. Keep
+                # the object-store lock while copying its immutable blobs.
+                conn.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": MAINTENANCE_GATE})
+                conn.commit()
+                locked = False
                 backup_objects = ObjectStore(dest / "objects")
                 hashes = {}
                 for row in object_rows:
@@ -335,39 +354,87 @@ class BackupService:
                     raise DomainError("INTERPRETATION_UNAVAILABLE", "Installed schema differs from backup")
         return manifest
 
-    def restore(self, source: str | Path, target_url, object_root: str | Path, *, tables=None, fence_tasks=True):
+    def _restore_database(self, source, target, manifest):
+        result = self._tool("pg_restore", ["--single-transaction", "--exit-on-error", "--no-owner", "--no-acl",
+                            "--dbname", target.url.database, str(source / "database.dump")], target.url)
+        return result, self._verify_restored_database(target, manifest)
+
+    @staticmethod
+    def _verify_restored_database(target, manifest):
+        with target.connect() as conn:
+            conn.execute(text("SET TIME ZONE 'UTC'"))
+            snapshot = database_snapshot(conn)
+        if snapshot != manifest["database_snapshot"]:
+            raise DomainError("RESTORE_VERIFICATION_FAILED", "Restored database differs from frozen backup")
+        return snapshot
+
+    @staticmethod
+    def _restore_claim(target, operation_id, identity):
+        with target.begin() as conn:
+            existing = bool(inspect(conn).get_table_names(schema="public"))
+            version = conn.scalar(text("SHOW server_version_num"))
+            if str(version)[:2] != "17":
+                raise DomainError("DATABASE_VERSION_UNSUPPORTED", "P1 restoration is verified on PostgreSQL 17")
+            if operation_id and inspect(conn).has_table("receipt", schema="nf_backup_maintenance"):
+                claim = conn.execute(text(
+                    "SELECT operation_id, source_fingerprint, result FROM nf_backup_maintenance.receipt WHERE singleton"
+                )).mappings().one_or_none()
+                if claim and claim["operation_id"] == operation_id and claim["source_fingerprint"] == identity:
+                    return existing, claim["result"]
+                raise DomainError("RESTORE_TARGET_NOT_EMPTY", "This database is reserved for another restoration")
+            if existing:
+                raise DomainError("RESTORE_TARGET_NOT_EMPTY", "Restore requires an empty isolated database")
+            if operation_id:
+                conn.execute(text("CREATE SCHEMA nf_backup_maintenance"))
+                conn.execute(text("""
+                    CREATE TABLE nf_backup_maintenance.receipt (
+                        singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+                        operation_id text NOT NULL, source_fingerprint text NOT NULL, result jsonb
+                    )
+                """))
+                conn.execute(text("""
+                    INSERT INTO nf_backup_maintenance.receipt(operation_id, source_fingerprint) VALUES (:job, :identity)
+                """), {"job": operation_id, "identity": identity})
+            return False, None
+
+    def restore(self, source: str | Path, target_url, object_root: str | Path, *, tables=None, fence_tasks=True,
+                operation_id=None, source_identity=None):
         target_url = self.validate_connection_target(target_url)
         src = Path(source).resolve()
         manifest = self.verify(src)
         target = create_engine(target_url, pool_size=2, max_overflow=0)
         try:
-            with target.connect() as conn:
-                if inspect(conn).get_table_names(schema="public"):
-                    raise DomainError("RESTORE_TARGET_NOT_EMPTY", "Restore requires an empty isolated database")
-                target_version = conn.scalar(text("SHOW server_version_num"))
-                if str(target_version)[:2] != "17":
-                    raise DomainError("DATABASE_VERSION_UNSUPPORTED", "P1 restoration is verified on PostgreSQL 17")
+            identity = fingerprint([source_identity or manifest["backup_id"], manifest["database_snapshot"], manifest["objects"]])
+            existing, completed = self._restore_claim(target, operation_id, identity)
             restored_store = ObjectStore(object_root)
-            if restored_store.inventory():
+            inventory = restored_store.inventory()
+            if inventory and not operation_id:
                 raise DomainError("RESTORE_TARGET_NOT_EMPTY", "Restore requires an empty isolated object directory")
+            if not set(inventory) <= manifest["objects"].keys():
+                raise DomainError("RESTORE_TARGET_NOT_EMPTY", "Restore object directory belongs to another archive")
+            backup_store = ObjectStore(src / "objects")
             for digest, size in manifest["objects"].items():
-                backup_store = ObjectStore(src / "objects")
                 ref = restored_store.put(backup_store.read(digest))
                 if ref.sha256 != digest or ref.size != size:
                     raise DomainError("BACKUP_OBJECT_MISMATCH", "Restored object failed verification")
-            result = self._tool("pg_restore", ["--exit-on-error", "--no-owner", "--no-acl", "--dbname", make_url(target_url).database, str(src / "database.dump")], target_url)
-            with target.connect() as conn:
-                conn.execute(text("SET TIME ZONE 'UTC'"))
-                snapshot = database_snapshot(conn)
-                if snapshot != manifest["database_snapshot"]:
-                    raise DomainError("RESTORE_VERIFICATION_FAILED", "Restored database differs from frozen backup")
-            fenced = []
-            if fence_tasks:
-                fenced = fence_recovered_tasks(target, restored_store, tables=tables)
+            if completed is not None:
+                return completed
+            result, snapshot = (None, self._verify_restored_database(target, manifest)) if existing else self._restore_database(src, target, manifest)
             verification = {"backup_id": manifest["backup_id"], "snapshot_equal_before_fencing": True,
                             "object_count": len(manifest["objects"]), "tables_verified": len(snapshot),
-                            "fenced_tasks": fenced, "pg_restore": result,
-                            "interpretation_verified": True}
+                            "fenced_tasks": [], "pg_restore": result, "interpretation_verified": True}
+
+            def record_completion(conn, fenced):
+                value = {**verification, "fenced_tasks": fenced}
+                conn.execute(text("""
+                    UPDATE nf_backup_maintenance.receipt SET result = CAST(:result AS jsonb)
+                    WHERE singleton AND operation_id = :job
+                """), {"result": json.dumps(value), "job": operation_id})
+
+            if fence_tasks:
+                verification["fenced_tasks"] = fence_recovered_tasks(
+                    target, restored_store, tables=tables, on_complete=record_completion if operation_id else None,
+                )
             return verification
         finally:
             target.dispose()

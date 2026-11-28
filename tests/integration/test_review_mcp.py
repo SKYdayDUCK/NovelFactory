@@ -29,7 +29,7 @@ pytestmark = [pytest.mark.postgres, pytest.mark.integration]
 
 def reviewed(kernel, monkeypatch, *, mode="valid", materials=True, task_kind="literary", text="合成稿件：窗边有雨。",
              declared_deltas=(), work=None, source_draft=None):
-    fixture = work or setup_batch(kernel, count=1)
+    fixture = work or setup_batch(kernel, count=15 if mode == "long_scope" else 1)
     owner, wr = fixture["principal"], fixture["world_ref"]
     editor = mode == "editor"
     plan = mode == "plan_switch" or editor
@@ -38,6 +38,10 @@ def reviewed(kernel, monkeypatch, *, mode="valid", materials=True, task_kind="li
     if editor or plan or belief:
         task_kind = "seam" if editor else "editorial_decision" if plan else "verification"
     draft = (source_draft or write_scene(kernel, fixture, 0, text, declared_important_deltas=declared_deltas)) if materials else None
+    material_refs = [draft["draft_ref"]] if draft else []
+    if mode == "long_scope":
+        material_refs.extend(write_scene(kernel, fixture, index, f"{text}第{index + 1}场。")["draft_ref"]
+                             for index in range(1, 15))
     monkeypatch.setattr(providers.Profile, "preflight", lambda _: None)
     forbidden = lambda *args, **kwargs: pytest.fail("Synthetic MCP test reached a live model boundary")
     monkeypatch.setattr(native_codex, "generate", forbidden)
@@ -95,9 +99,11 @@ def reviewed(kernel, monkeypatch, *, mode="valid", materials=True, task_kind="li
                         with pytest.raises(DomainError):
                             await broker.call({"threadId": thread, "turnId": turn, "callId": "forbidden-world-query", "tool": "nf_query_batch",
                                 "arguments": {"lookups": [{"subject_id": fixture["ids"]["sword"], "predicate": "possessed_by"}]}})
-                if draft and mode != "no_material":
-                    tool_outputs.append(await broker.call({"threadId": thread, "turnId": turn, "callId": "material",
-                        "tool": "nf_review_material", "arguments": {"artifact_ref": draft["draft_ref"]}}))
+                if mode != "no_material":
+                    for index, material_ref in enumerate(material_refs):
+                        tool_outputs.append(await broker.call({"threadId": thread, "turnId": turn,
+                            "callId": f"material-{index}", "tool": "nf_review_material",
+                            "arguments": {"artifact_ref": material_ref}}))
                 if mode == "limit":
                     for index in range(13):
                         await broker.call({"threadId": thread, "turnId": turn, "callId": "bounded-query-" + str(index),
@@ -145,15 +151,15 @@ def reviewed(kernel, monkeypatch, *, mode="valid", materials=True, task_kind="li
         material_reader=lambda principal, **kw: NarrativeService(kernel).read_agent_material(principal, **kw))
     extra = {}
     if plan:
-        from novel_factory.application.volume_successor import _selected
+        from novel_factory.application.planning import PlanningService
         with kernel.db.uow(write=False) as repo:
-            manifest = _selected(repo, wr["work_id"], "PLAN_MANIFEST:" + fixture["volume_id"])
+            manifest = PlanningService(kernel).selected_manifest(repo, wr, fixture["volume_id"])
         extra.update(knowledge_cut={"plane": "PLAN", "plan_manifest_ref": manifest}, input_artifacts=[manifest])
     prepared = RuntimeTaskService(kernel, gateway).prepare(owner, wr, role_id=role, task_kind=task_kind, story_time=point(12),
         subject_ids=[fixture["ids"]["sword"], fixture["ids"]["protagonist"]], predicates=["possessed_by"], assignment="Synthetic MCP-backed reading",
-        adapter_id="native", material_refs=[draft["draft_ref"]] if draft else [], review_belief=belief, **extra)
+        adapter_id="native", material_refs=material_refs, review_belief=belief, **extra)
     if draft:
-        NarrativeService(kernel).bind_reader_task(owner, prepared.task["task_id"], prepared.task["generation"], [draft["draft_ref"]], "synthetic-reading")
+        NarrativeService(kernel).bind_reader_task(owner, prepared.task["task_id"], prepared.task["generation"], material_refs, "synthetic-reading")
     result = gateway.execute(prepared.principal, {"schema_version": "2.1", "task_id": prepared.task["task_id"], "generation": prepared.task["generation"],
         "worker_id": prepared.worker_id, "input_ref": prepared.agent_input["input_ref"], "budget_id": kernel.tasks.create_budget(wr["work_id"], "1"),
         "call_key": "supervised-candidate", "reserve_amount": "0.1", "token_reservation": 100000})
@@ -161,7 +167,7 @@ def reviewed(kernel, monkeypatch, *, mode="valid", materials=True, task_kind="li
     return gateway, result, owner, prepared, returned, tool_outputs, calls, draft
 
 
-@pytest.mark.parametrize("mode", ["valid", "duplicate_call", "wrong_host_thread", "expired_lease", "write_tool", "limit"])
+@pytest.mark.parametrize("mode", ["valid", "duplicate_call", "wrong_host_thread", "expired_lease", "write_tool", "limit", "long_scope"])
 def test_actual_mcp_reads_have_receipts_and_remain_verifiable_after_acceptance(kernel_env, monkeypatch, mode):
     kernel = kernel_env["kernel"]
     gateway, result, _owner, prepared, refs, outputs, calls, draft = reviewed(kernel, monkeypatch, mode=mode)
@@ -172,7 +178,7 @@ def test_actual_mcp_reads_have_receipts_and_remain_verifiable_after_acceptance(k
         budget_before = repo.one("budgets", {"budget_id": call_before["budget_id"]})
         proof = require_review_queries(kernel, repo, task, evidence)
         assert {r["tool"] for r in proof} == {"nf_context_get", "nf_query_batch", "nf_review_material"}
-        assert len(refs) == len(proof) == (16 if mode == "limit" else 3)
+        assert len(refs) == len(proof) == {"limit": 16, "long_scope": 17}.get(mode, 3)
         material = next(r for r in proof if r["tool"] == "nf_review_material")["result"]["structuredContent"]
         assert material["draft_ref"] == draft["draft_ref"] and material["text"] == draft["text"]
         assert material["passages"] and material["passages"][0]["span"]

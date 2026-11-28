@@ -1,0 +1,6 @@
+#include <winuser.h>
+#include "resource_ids.h"
+
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "novelfactory.manifest"
+IDI_NOVELFACTORY ICON "assets/novelfactory.ico"
+IDR_WORLD_ATMOSPHERE RCDATA "assets/world-atmosphere.png"

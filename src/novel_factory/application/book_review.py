@@ -53,7 +53,7 @@ def _save(kernel, repo, owner, state):
         "literary.review.changed",
         "branch",
         wr["branch_id"],
-        {"round_ref": ref},
+        {"round_ref": ref, "world_ref": wr, "review_state": state["state"]},
         "book-review:" + ref["artifact_revision_id"],
     )
     repo.conn.execute(text("SELECT pg_notify('nf_supervisor_wake', '')"))
@@ -77,6 +77,31 @@ def _match_frozen_volume(kernel, repo, cursor, volume, entries):
         "RELEASE_INCOMPLETE",
         "The request must include every frozen scene in reading order",
     )
+
+
+def _require_edition_lineage(kernel, repo, previous, request, cursor):
+    wr, old = request["world_ref"], previous["world_ref"]
+    if old == wr and previous["final_volume_id"] == request["volume_id"]:
+        return
+    require(cursor and previous.get("last_checkpoint") and old["work_id"] == wr["work_id"]
+            and old["branch_id"] == wr["branch_id"] and repo.ancestor(old, wr),
+            "REVIEW_SELECTION_CONFLICT", "The new edition must descend from the assessed book")
+    pending = [cursor["last_checkpoint"]]
+    seen = set()
+    while pending:
+        ref = pending.pop()
+        if not ref or ref["artifact_revision_id"] in seen:
+            continue
+        seen.add(ref["artifact_revision_id"])
+        checkpoint = kernel.artifact(repo, ref, wr["work_id"], kind="ROLLING_CHECKPOINT")["payload"]
+        source = checkpoint["world_ref"]
+        if (checkpoint["run_id"], checkpoint["series_id"], source["work_id"], source["branch_id"]) != (
+                cursor["run_id"], cursor["series_id"], wr["work_id"], wr["branch_id"]):
+            continue
+        if ref == previous["last_checkpoint"]:
+            return
+        pending.extend(checkpoint.get(key) for key in ("previous", "source_checkpoint_ref", "parent_checkpoint"))
+    require(False, "REVIEW_SELECTION_CONFLICT", "The assessed checkpoint is outside this revision history")
 
 
 def _ordered_texts(kernel, repo, owner, request, entries):
@@ -269,6 +294,7 @@ def start_review(
                 if runtime not in method_refs:
                     method_refs.append(runtime)
         if previous:
+            _require_edition_lineage(kernel, repo, previous, request, cursor)
             require(
                 previous.get("review_source", "SUPERVISED_PROVIDER")
                 == (

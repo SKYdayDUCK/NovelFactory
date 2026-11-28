@@ -4,6 +4,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 from novel_factory.domain.creative_review import RUBRICS
 
 from .prompt_schema import inline_schema as _inline_schema
+from .story_history import TOPICS as _HISTORY_TOPICS
 
 
 def object_schema(*, optional=(), **properties):
@@ -47,7 +48,8 @@ _UNTIL = {"type": "string", "format": "date-time"}
 _REVIEW_REFS = {"type": "array", "maxItems": 32, "uniqueItems": True, "items": _ARTIFACT}
 _EVALUATION_REFS = {"candidate_ref": _ARTIFACT, "engineering_report_ref": _ARTIFACT, "run_manifest_ref": _ARTIFACT}
 _VERDICT = {"enum": ["APPROVE", "REJECT"]}
-_NAME = {"type": "string", "minLength": 1, "maxLength": 128}
+TITLE_LIMIT = 128
+_NAME = {"type": "string", "minLength": 1, "maxLength": TITLE_LIMIT}
 _TOOLS = {
     "nf_harness_metrics": ("Read measured creative workflow activity in the bound work, branch and time window.",
         object_schema(optional=("since", "until", "limit"), world_ref=_WORLD, since=_UNTIL, until=_UNTIL,
@@ -161,6 +163,23 @@ _TOOLS = {
                       decision={"enum":["APPROVED","RETURNED"]}, reason=_REASON, idempotency_key=_KEY)),
     "nf_project_status": ("Read task counts for the configured project branch.", object_schema()),
     "nf_resume_project": ("Recover eligible work and wake satisfied waits in the configured branch.", object_schema()),
+    "nf_project_task_cancel": ("Cancel one unpublished task generation in the configured branch with a branch administrator grant.",
+                               object_schema(task_id=_UUID, generation=_EPOCH, idempotency_key=_KEY, reason=_REASON)),
+    "nf_project_queue_intake": ("Pause or reopen worker intake in the configured branch. Running tasks keep their leases.",
+        object_schema(paused={"type": "boolean"}, expected_version=_EPOCH, idempotency_key=_KEY)),
+    "nf_project_task_priority": ("Set a waiting task's priority within its scheduling class and configured branch.",
+        object_schema(task_id=_UUID, generation=_EPOCH, priority={"enum": [-1, 0, 1]},
+                      expected_version=_EPOCH, idempotency_key=_KEY)),
+    "nf_project_branch_fork": ("Create an editorial trial branch at the exact current world and manuscript baseline.",
+        object_schema(world_ref=_WORLD, title={"type": "string", "minLength": 1, "maxLength": 120, "pattern": r"^[^\x00]+$"},
+                      idempotency_key=_KEY)),
+    "nf_project_branch_archive": ("Archive or reopen the bound candidate branch and retain its complete manuscript history.",
+        object_schema(archived={"type": "boolean"}, expected_version=_EPOCH, idempotency_key=_KEY)),
+    "nf_project_plan_adopt": ("Approve one exact plan with its expected branch selection.",
+        object_schema(optional=("rolling_review_ref", "preserve_independent", "independence_review_ref"),
+                      world_ref=_WORLD, plan_ref=_ARTIFACT, expected_plan_ref={"anyOf": [_ARTIFACT, {"type": "null"}]},
+                      idempotency_key=_KEY, rolling_review_ref=_ARTIFACT,
+                      preserve_independent={"type": "boolean"}, independence_review_ref=_ARTIFACT)),
     "nf_task_get": ("Read the bound task's current execution identity.", object_schema()),
     "nf_context_get": ("Read the bound task's authorized context.", object_schema()),
     "nf_query_batch": (("Read fixed-version authorized values. Optional at selects an authorized story time. "
@@ -174,5 +193,378 @@ _TOOLS = {
                                       idempotency_key={"type": "string", "minLength": 1, "maxLength": 96})),
 }
 _TOOLS["nf_change_point_request"][1]["properties"]["assessment"] = _inline_schema("DeviationAssessment", "agent")
+_draft_text = {"not": {"pattern": r"\u0000"}}
+SCENE_TEXT_LIMIT = 8000
+_section = {"type": "string", "minLength": 1, "maxLength": SCENE_TEXT_LIMIT, **_draft_text}
+_draft_name = {**_NAME, **_draft_text}
+_quantity = {"type": "integer", "minimum": 0, "maximum": 1000000}
+_budget = object_schema(resource=_draft_name, unit=_draft_name, opening=_quantity, uses={
+    "type": "array", "maxItems": 100, "items": object_schema(scene=_draft_name, amount=_quantity)})
+_draft_fields = {field: _section for field in (
+    "premise", "geography", "history", "factions", "cultivation", "belief", "outline", "scene_text", "editor_note")}
+_draft_fields["resource_plan"] = _budget
+_draft_ref = {"anyOf": [_ARTIFACT, {"type": "null"}]}
+_scene_order = {name: {"type": "integer", "minimum": 1, "maximum": 99999}
+                for name in ("volume", "chapter", "position")}
+_scene_fields = {"placement": object_schema(**_scene_order, title={**_draft_name, "pattern": r"\S"}),
+                 "scene_text": _section, "editor_note": {**_section, "maxLength": 16000}}
+_scene_fields["scene_text_replacement"] = object_schema(
+    find=_section, replace={**_section, "minLength": 0},
+    occurrences={"type": "integer", "minimum": 1, "maximum": SCENE_TEXT_LIMIT},
+)
+_scene_fields["annotation"] = {"oneOf": [
+    object_schema(action={"const": "add"}, paragraph={"type": "integer", "minimum": 0, "maximum": 7999},
+                  message={"type": "string", "minLength": 1, "maxLength": 1000,
+                           "pattern": r"\S", **_draft_text}),
+    object_schema(action={"const": "resolve"}, annotation_id=_UUID),
+]}
+
+
+def _draft_patch(fields, *, optional=(), **scope):
+    return object_schema(optional=("reviewed_draft_world_ref", *optional), reviewed_draft_world_ref=_WORLD,
+        world_ref=_WORLD, expected_ref=_draft_ref, changes={
+        "type": "object", "properties": fields, "minProperties": 1, "additionalProperties": False},
+        reason={**_REASON, **_draft_text}, idempotency_key={**_KEY, **_draft_text}, **scope)
+
+
+_TOOLS["nf_world_draft_read"] = ("Read the current or referenced editorial world draft in the bound branch.",
+    object_schema(optional=("revision_ref",), revision_ref=_draft_ref))
+_TOOLS["nf_world_draft_submit"] = ("Submit a versioned editorial patch and check its declared resource budget.",
+    _draft_patch(_draft_fields))
+_TOOLS["nf_world_draft_activity"] = ("Read recent author and registered editorial Agent activity in the bound branch.", object_schema())
+_TOOLS["nf_world_draft_workflow"] = ("Read the production queue and its recent tasks for the bound work branch.", object_schema())
+_TOOLS["nf_world_draft_history"] = ("Page committed planning, writing, review, and completion events for the bound work branch.",
+    object_schema(optional=("cursor", "limit", "section", "topic"),
+                  cursor=object_schema(created_at={"type": "string", "format": "date-time"}, event_id=_UUID),
+                  limit={"type": "integer", "minimum": 1, "maximum": 100},
+                  section={"const": "MANUSCRIPT"}, topic={"enum": list(_HISTORY_TOPICS)}))
+_TOOLS["nf_world_draft_evidence"] = ("Read exact planning, manuscript, review or release evidence from a history event.",
+    object_schema(optional=("scene_index", "offset", "limit", "view"), event_id=_UUID,
+                  view={"const": "original_review"},
+                  scene_index={"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+                  offset={"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+                  limit={"type": "integer", "minimum": 1, "maximum": 8000}))
+_world_query_fields = _inline_schema("UnifiedQueryRequest", "2.1")["properties"]
+_world_query_fields["query"]["oneOf"] = [
+    _inline_schema("NeighborhoodQuery", "workspace")
+    if variant["properties"]["kind"].get("enum") == ["NEIGHBORHOOD"] else variant
+    for variant in _world_query_fields["query"]["oneOf"]
+]
+_TOOLS["nf_world_draft_query"] = ("Read accepted world timeline entries or relationship edges at an authorized cut.",
+    object_schema(optional=("world_ref", "cursor"), world_ref=_WORLD,
+                  **{name: _world_query_fields[name] for name in
+                     ("knowledge_cut", "subject_time", "query", "page_size", "cursor")}))
+_TOOLS["nf_world_draft_subjects"] = ("Find up to fifty matching subjects in the accepted world.",
+    object_schema(optional=("search", "world_ref"), search={"type": "string", "maxLength": 120, **_draft_text},
+                  world_ref=_WORLD))
+_atlas_limit = {"type": "integer", "minimum": 1, "maximum": 100}
+_atlas_offset = {"type": "integer", "minimum": 0, "maximum": 10000}
+_atlas_row_offset = {"type": "integer", "minimum": 0, "maximum": 9007199254740991}
+_TOOLS["nf_world_draft_atlas_versions"] = ("Page accepted revision references in the bound branch.",
+    object_schema(optional=("world_ref", "cursor", "limit"), world_ref=_WORLD,
+                  cursor={"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+                  limit=_atlas_limit))
+_TOOLS["nf_world_draft_atlas_entity"] = ("Page one entity's lifecycle and relationship history at a fixed accepted revision.",
+    object_schema(optional=("cursor", "limit"), world_ref=_WORLD, entity_id=_UUID,
+                  cursor=_atlas_row_offset, limit=_atlas_limit))
+_TOOLS["nf_world_draft_atlas_neighbors"] = ("Page direct relationships or peers connected only at other story points in a fixed revision.",
+    object_schema(optional=("at", "predicates", "cursor", "limit", "temporal"), world_ref=_WORLD, entity_id=_UUID,
+                  at=_inline_schema("StoryPoint", "2.0"),
+                  temporal={"type": "boolean"},
+                  predicates={"type": "array", "maxItems": 100,
+                              "items": {"type": "string", "minLength": 1, "maxLength": 128}},
+                  cursor=_atlas_row_offset, limit=_atlas_limit))
+_TOOLS["nf_world_draft_atlas_event"] = ("Read one selected event or licensed cognition and page explicit event associations.",
+    {**object_schema(optional=("event_ref", "entry_id", "actor_id", "cursor", "limit"),
+                     world_ref=_WORLD, event_ref=_EVENT, entry_id=_UUID, actor_id=_UUID,
+                     cursor=_atlas_offset, limit=_atlas_limit),
+     "oneOf": [
+         {"required": ["event_ref"], "not": {"anyOf": [{"required": ["entry_id"]}, {"required": ["actor_id"]}]}},
+         {"required": ["entry_id"], "not": {"required": ["event_ref"]}},
+     ]})
+_TOOLS["nf_scene_draft_list"] = ("List chapter and scene titles in story order, without loading prose.",
+    object_schema(optional=("cursor", "limit"), cursor=object_schema(**_scene_order, scene_id=_UUID),
+                  limit={"type": "integer", "minimum": 1, "maximum": 100}))
+_TOOLS["nf_scene_draft_read"] = ("Read one scene's current or historical draft, paragraphs, and editorial annotations.",
+    object_schema(optional=("revision_ref", "include_world_draft"), scene_id=_UUID,
+                  revision_ref=_draft_ref, include_world_draft={"type": "boolean"}))
+_TOOLS["nf_scene_draft_submit"] = ("Submit a scene patch using full scene_text or one exact scene_text_replacement, or submit an annotation. Supply placement to create a scene.",
+    _draft_patch(_scene_fields, optional=("expected_world_draft_ref",),
+                 scene_id=_UUID, expected_world_draft_ref=_draft_ref))
+_TOOLS["nf_scene_draft_compare"] = ("Compare two exact draft revisions of the same scene.",
+    object_schema(scene_id=_UUID, left_ref=_ARTIFACT, right_ref=_ARTIFACT))
+_TOOLS["nf_world_draft_compare"] = ("Compare two exact editorial world draft revisions in the bound branch.",
+    object_schema(left_ref=_ARTIFACT, right_ref=_ARTIFACT))
+_plan_candidate = _inline_schema("PlanRevision", "planning")
+_TOOLS["nf_world_draft_plan_preview"] = ("Check a plan candidate's dependencies against its exact accepted world.",
+    object_schema(plan=_plan_candidate))
+_TOOLS["nf_world_draft_plan_submit"] = ("Check and store a plan candidate for independent editorial review.",
+    object_schema(plan=_plan_candidate, idempotency_key={**_KEY, **_draft_text}))
+_import_index = {"type": "integer", "minimum": 0, "maximum": 199}
+_import_options = {
+    "start_volume": _scene_order["volume"], "start_chapter": _scene_order["chapter"],
+    "placements": {"type": "array", "maxItems": 200, "items": object_schema(
+        optional=(*_scene_order, "title"), index=_import_index, **_scene_order,
+        title={**_draft_name, "pattern": r"\S"})},
+}
+_import_source = {"type": "string", "minLength": 1, "maxLength": 500_000, **_draft_text}
+_TOOLS["nf_world_draft_import_preview"] = ("Preview exact manuscript slices, placement and conflicts without writing.",
+    object_schema(optional=tuple(_import_options), world_ref=_WORLD, source=_import_source, **_import_options))
+_TOOLS["nf_world_draft_import_stage"] = ("Stage one approved preview as an immutable, branch-scoped import batch.",
+    object_schema(optional=tuple(_import_options), world_ref=_WORLD, source=_import_source,
+                  preview_sha256={"type": "string", "pattern": "^[0-9a-f]{64}$"}, **_import_options))
+_TOOLS["nf_world_draft_import_status"] = ("Read a batch checkpoint and optionally its exact original scene text.",
+    object_schema(optional=("entry_index",), batch_id=_UUID, entry_index=_import_index))
+_TOOLS["nf_world_draft_import_apply"] = ("Commit up to eight scenes atomically and advance the import checkpoint.",
+    object_schema(optional=("limit",), batch_id=_UUID, world_ref=_WORLD,
+                  expected_index={**_import_index, "maximum": 200},
+                  limit={"type": "integer", "minimum": 1, "maximum": 8}))
+_TOOLS["nf_world_draft_import_rebase"] = ("After editorial confirmation, bind the unchanged, remaining import slices to the new world head.",
+    object_schema(batch_id=_UUID, expected_index={**_import_index, "maximum": 199},
+                  prior_world_ref=_WORLD, world_ref=_WORLD))
+_TOOLS["nf_world_draft_import_withdraw_preview"] = ("Check which imported current scenes can be withdrawn and which must be kept.",
+    object_schema(batch_id=_UUID))
+_TOOLS["nf_world_draft_import_withdraw"] = ("Close this batch and withdraw only the unchanged scenes with no recorded dependencies.",
+    object_schema(batch_id=_UUID, preview_sha256={"type": "string", "pattern": "^[0-9a-f]{64}$"}))
+_source_offset = {"type": "integer", "minimum": 0, "maximum": 500_000}
+_extraction_candidate = object_schema(
+    entry_index=_import_index, start=_source_offset, end=_source_offset,
+    quote={**_section, "maxLength": 800}, title={**_draft_name, "pattern": r"\S"},
+    category={"enum": ["CHARACTER", "LOCATION", "FACTION", "ITEM", "RULE", "LORE", "RELATION", "OPEN_QUESTION"]},
+    summary={**_section, "maxLength": 1000, "pattern": r"\S"},
+)
+_TOOLS["nf_world_draft_import_extractions"] = ("List editorial candidates and source quotes for one imported batch.",
+    object_schema(optional=("after", "limit"), batch_id=_UUID, after=_UUID,
+                  limit={"type": "integer", "minimum": 1, "maximum": 50}))
+_TOOLS["nf_world_draft_import_extractions_submit"] = ("Store bounded Agent-extracted setting proposals with exact original quotations.",
+    object_schema(batch_id=_UUID,
+                  candidates={"type": "array", "minItems": 1, "maxItems": 24,
+                              "uniqueItems": True, "items": _extraction_candidate}))
+_TOOLS["nf_world_draft_import_extraction_review"] = ("Confirm or return one exact editorial candidate for the setting collection.",
+    object_schema(batch_id=_UUID, candidate_id=_UUID, expected_ref=_ARTIFACT,
+                  decision={"enum": ["CONFIRMED", "RETURNED"]}, reason={**_REASON, **_draft_text, "pattern": r"\S"}))
+_checkpoint_cursor = {"type": "integer", "minimum": 0, "maximum": 2147483647}
+_TOOLS["nf_scene_draft_checkpoint_save"] = ("Store a private recovery copy of one scene edit on its precise baseline.",
+    object_schema(optional=("cursor",), scene_id=_UUID, base_ref=_ARTIFACT, world_ref=_WORLD,
+                  body={**_section, "minLength": 0}, note={**_section, "minLength": 0, "maxLength": 16000},
+                  reason={**_REASON, **_draft_text, "minLength": 0},
+                  cursor=object_schema(start=_checkpoint_cursor, end=_checkpoint_cursor, scroll=_checkpoint_cursor)))
+_TOOLS["nf_scene_draft_checkpoint_list"] = ("List the newest private recovery copies for this scene without carrying their text.",
+    object_schema(optional=("limit",), scene_id=_UUID,
+                  limit={"type": "integer", "minimum": 1, "maximum": 20}))
+_TOOLS["nf_scene_draft_checkpoint_read"] = ("Read one of the caller's exact private recovery copies and its baseline.",
+    object_schema(scene_id=_UUID, checkpoint_id=_UUID))
+_draft_search = {
+    "keyword": {**_draft_name, "pattern": r"\S", "maxLength": 100},
+    "after": _UUID, "limit": {"type": "integer", "minimum": 1, "maximum": 50},
+}
+_TOOLS["nf_world_draft_search"] = ("Search current author manuscripts, editorial settings and annotation messages in this branch.",
+    object_schema(optional=("after", "limit"), **_draft_search))
+_replacement_scope = {
+    "volume": _scene_order["volume"], "chapter": _scene_order["chapter"],
+    "scene_ids": {"type": "array", "minItems": 1, "maxItems": 20, "uniqueItems": True, "items": _UUID},
+}
+_replacement_text = {"world_ref": _WORLD, "find": _section, "replace": {**_section, "minLength": 0}}
+_replacement_reason = {**_REASON, **_draft_text, "pattern": r"\S"}
+_TOOLS["nf_scene_draft_replace_preview"] = ("Preview exact text replacements by selected scene, volume or chapter.",
+    object_schema(optional=tuple(_replacement_scope), **_replacement_scope, **_replacement_text))
+_TOOLS["nf_scene_draft_replace_apply"] = ("Commit a checked group of at most twenty version-pinned scene edits atomically.",
+    object_schema(optional=tuple(_replacement_scope), **_replacement_scope, **_replacement_text,
+                  preview_sha256={"type": "string", "pattern": "^[0-9a-f]{64}$"}, reason=_replacement_reason,
+                  idempotency_key=_KEY))
+_TOOLS["nf_scene_draft_replace_undo"] = ("Restore the original prose only if all current scene revisions match the batch results.",
+    object_schema(batch_id=_UUID, world_ref=_WORLD, reason=_replacement_reason))
+_structure_source = object_schema(scene_id=_UUID, revision_ref=_ARTIFACT)
+_structure_options = {
+    "second": _structure_source,
+    "split_offset": {"type": "integer", "minimum": 1, "maximum": SCENE_TEXT_LIMIT - 1},
+    "new_placement": _scene_fields["placement"],
+}
+_structure_input = {"action": {"enum": ["SPLIT", "MERGE"]}, "world_ref": _WORLD, "first": _structure_source}
+_TOOLS["nf_scene_draft_structure_preview"] = ("Preview a scene split or merge with exact source and annotation locations.",
+    object_schema(optional=tuple(_structure_options), **_structure_input, **_structure_options))
+_TOOLS["nf_scene_draft_structure_apply"] = ("Apply a confirmed split or merge; keep original revisions and the annotation map.",
+    object_schema(optional=tuple(_structure_options), **_structure_input, **_structure_options,
+                  preview_sha256={"type": "string", "pattern": "^[0-9a-f]{64}$"}, reason=_replacement_reason,
+                  idempotency_key=_KEY))
+_TOOLS["nf_scene_draft_structure_read"] = ("Read a committed split or merge and its source and annotation map.",
+    object_schema(operation_id=_UUID))
+_TOOLS["nf_scene_draft_bookmark_save"] = ("Bookmark an exact scene revision and optionally a paragraph for the caller.",
+    object_schema(optional=("paragraph",), scene_id=_UUID, revision_ref=_ARTIFACT,
+                  paragraph={"type": "integer", "minimum": 0, "maximum": SCENE_TEXT_LIMIT - 1}))
+_TOOLS["nf_scene_draft_bookmark_list"] = ("Read the caller's own bookmarked draft locations.",
+    object_schema(optional=("limit", "after"), after=_UUID, limit={"type": "integer", "minimum": 1, "maximum": 50}))
+_TOOLS["nf_scene_draft_bookmark_remove"] = ("Remove a private bookmark while retaining the original scene revision.",
+    object_schema(bookmark_id=_UUID))
+_channel_label = {**_draft_name, "pattern": r"\S"}
+_publication_date = {"type": "string", "format": "date-time", "maxLength": 40,
+                     "pattern": r"(?:[zZ]|[+-]\d{2}:\d{2})$"}
+_publication_format = {"enum": ["TXT", "MARKDOWN"]}
+_TOOLS["nf_world_draft_publication_list"] = ("List recent channel schedules for the exact author branch.",
+    object_schema(optional=("limit",), limit={"type": "integer", "minimum": 1, "maximum": 60}))
+_TOOLS["nf_world_draft_publication_read"] = ("Read the current or an exact historical revision of a channel schedule.",
+    object_schema(optional=("revision_ref",), entry_id=_UUID, revision_ref=_ARTIFACT))
+_TOOLS["nf_world_draft_publication_schedule"] = ("Schedule or revise one channel unit from an exact frozen manuscript.",
+    object_schema(channel=_channel_label, unit=_channel_label, planned_at=_publication_date, release_ref=_ARTIFACT,
+                  scene_indices={"type": "array", "minItems": 1, "maxItems": 12, "uniqueItems": True,
+                                 "items": {"type": "integer", "minimum": 0, "maximum": 99999}},
+                  expected_epoch=_EPOCH, idempotency_key=_KEY))
+_TOOLS["nf_world_draft_publication_export"] = ("Export only the frozen prose of one exact channel revision. No external delivery.",
+    object_schema(entry_id=_UUID, revision_ref=_ARTIFACT, format=_publication_format))
+_TOOLS["nf_world_draft_publication_record"] = ("Record a supplied external publication receipt tied to the frozen export digest.",
+    object_schema(entry_id=_UUID, revision_ref=_ARTIFACT, expected_epoch=_EPOCH, external_id=_channel_label, published_at=_publication_date,
+                  evidence={"type": "string", "minLength": 1, "maxLength": 1000, "pattern": r"\S", **_draft_text},
+                  format=_publication_format, export_sha256={"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                  idempotency_key=_KEY))
+
+AUTHOR_DRAFT_OPERATIONS = {
+    "nf_world_draft_read": "read", "nf_world_draft_submit": "submit",
+    "nf_world_draft_activity": "activity",
+    "nf_world_draft_workflow": "workflow",
+    "nf_world_draft_history": "history",
+    "nf_world_draft_evidence": "evidence",
+    "nf_world_draft_query": "world_query",
+    "nf_world_draft_subjects": "world_subjects",
+    "nf_world_draft_atlas_versions": "atlas_versions",
+    "nf_world_draft_atlas_entity": "atlas_entity",
+    "nf_world_draft_atlas_neighbors": "atlas_neighbors",
+    "nf_world_draft_atlas_event": "atlas_event",
+    "nf_world_draft_compare": "compare",
+    "nf_world_draft_plan_preview": "plan_preview", "nf_world_draft_plan_submit": "plan_submit",
+    "nf_world_draft_import_preview": "import_preview", "nf_world_draft_import_stage": "import_stage",
+    "nf_world_draft_import_status": "import_status", "nf_world_draft_import_apply": "import_apply",
+    "nf_world_draft_import_rebase": "import_rebase",
+    "nf_world_draft_import_withdraw_preview": "import_withdraw_preview",
+    "nf_world_draft_import_withdraw": "import_withdraw",
+    "nf_world_draft_import_extractions": "import_extractions",
+    "nf_world_draft_import_extractions_submit": "import_extractions_submit",
+    "nf_world_draft_import_extraction_review": "import_extraction_review",
+    "nf_scene_draft_list": "list_scenes", "nf_scene_draft_read": "read", "nf_scene_draft_submit": "submit",
+    "nf_scene_draft_compare": "compare",
+    "nf_scene_draft_checkpoint_save": "checkpoint_save", "nf_scene_draft_checkpoint_list": "checkpoint_list",
+    "nf_scene_draft_checkpoint_read": "checkpoint_read",
+    "nf_world_draft_search": "search",
+    "nf_scene_draft_replace_preview": "replace_preview", "nf_scene_draft_replace_apply": "replace_apply",
+    "nf_scene_draft_replace_undo": "replace_undo",
+    "nf_scene_draft_structure_preview": "structure_preview", "nf_scene_draft_structure_apply": "structure_apply",
+    "nf_scene_draft_structure_read": "structure_read",
+    "nf_scene_draft_bookmark_save": "bookmark_save", "nf_scene_draft_bookmark_list": "bookmark_list",
+    "nf_scene_draft_bookmark_remove": "bookmark_remove",
+    "nf_world_draft_publication_list": "publication_list", "nf_world_draft_publication_read": "publication_read",
+    "nf_world_draft_publication_schedule": "publication_schedule", "nf_world_draft_publication_export": "publication_export",
+    "nf_world_draft_publication_record": "publication_record",
+}
+
+_library_title = {**_NAME, "pattern": r"\S", **_draft_text}
+_library_category = {**_library_title, "maxLength": 48}
+_dossier_section = {"enum": ["geography", "history", "institutions", "resources", "powers"]}
+_library_order = {"type": ["integer", "null"], "minimum": 0, "maximum": 2147483647}
+_parent_series = {"anyOf": [_UUID, {"type": "null"}]}
+_library_changes = [
+    object_schema(kind={"const": "create_universe"}, title=_library_title),
+    object_schema(kind={"const": "rename_universe"}, title=_library_title),
+    object_schema(kind={"const": "put_series"}, series_id=_UUID, parent_series_id=_parent_series, title=_library_title),
+    object_schema(kind={"const": "put_membership"}, membership_id=_UUID, series_id=_UUID,
+                  world_ref=_WORLD, canon_role={"enum": ["MAIN", "PREQUEL", "SPINOFF", "EXTRA", "PARALLEL", "CROSSOVER"]},
+                  story_order=_library_order, publication_order=_library_order, reading_order=_library_order,
+                  categories={"type": "array", "maxItems": 12, "uniqueItems": True, "items": _library_category}),
+    object_schema(kind={"const": "remove_membership"}, membership_id=_UUID),
+    object_schema(kind={"const": "publish_setting"}, setting_id=_UUID, setting_version_id=_UUID,
+                  source_membership_id=_UUID, title=_library_title, category=_library_category,
+                  section=_dossier_section, dossier_ref=_ARTIFACT, review_ref=_ARTIFACT),
+    object_schema(kind={"const": "pin_setting"}, setting_id=_UUID, setting_version_id=_UUID,
+                  target_membership_id=_UUID, target_world_ref=_WORLD),
+]
+LIBRARY_OPERATIONS = {
+    "nf_library_list": "list",
+    "nf_library_update": "update",
+    "nf_library_subjects": "subjects",
+    "nf_library_query": "query",
+    "nf_library_settings": "settings",
+    "nf_library_setting_read": "setting_read",
+    "nf_library_setting_impacts": "setting_impacts",
+    "nf_library_setting_usage_record": "setting_usage_record",
+    "nf_library_setting_impact_review": "setting_impact_review",
+    "nf_library_search": "search",
+    "nf_library_search_read": "search_read",
+    "nf_library_branch_scene_compare": "branch_scene_compare",
+    "nf_library_branch_scene_scopes": "branch_scene_scopes",
+    "nf_library_branch_scene_apply": "branch_scene_apply",
+}
+LIBRARY_WRITE_OPERATIONS = {"update", "branch_scene_apply", "setting_usage_record", "setting_impact_review"}
+_TOOLS["nf_library_list"] = ("Browse authorized universes and series by story, publication or reading order.",
+    object_schema(optional=("universe_id", "series_id", "order_mode", "category", "cursor", "page_size"),
+                  universe_id=_UUID, series_id=_UUID, category=_library_category,
+                  order_mode={"enum": ["story", "publication", "reading"]},
+                  cursor={"type": "string", "maxLength": 1024}, page_size={"type": "integer", "minimum": 1, "maximum": 100}))
+_TOOLS["nf_library_update"] = ("Submit an owner edit to the library at the listed epoch.",
+    object_schema(universe_id=_UUID, expected_epoch=_EPOCH, idempotency_key={**_KEY, **_draft_text},
+                  change={"oneOf": _library_changes}))
+_TOOLS["nf_library_subjects"] = ("Find world subjects at an authorized series membership's fixed revision.",
+    object_schema(optional=("search",), membership_id=_UUID,
+                  search={"type": "string", "maxLength": 120, **_draft_text}))
+_TOOLS["nf_library_query"] = ("Read world events, beliefs or relations at a series membership's fixed revision.",
+    object_schema(optional=("cursor",), membership_id=_UUID,
+                  **{name: _world_query_fields[name] for name in
+                     ("knowledge_cut", "subject_time", "query", "page_size", "cursor")}))
+_TOOLS["nf_library_settings"] = ("Browse approved setting versions and a work's editorial selections.",
+    object_schema(optional=("setting_id", "target_membership_id", "page_size", "cursor"),
+                  universe_id=_UUID, setting_id=_UUID, target_membership_id=_UUID,
+                  page_size={"type": "integer", "minimum": 1, "maximum": 100},
+                  cursor={"type": "string", "maxLength": 1024}))
+_TOOLS["nf_library_setting_read"] = ("Read a reviewed setting version from its exact dossier section.",
+    object_schema(universe_id=_UUID, setting_id=_UUID, setting_version_id=_UUID))
+_setting_target = {"universe_id": _UUID, "setting_id": _UUID, "target_membership_id": _UUID}
+_setting_passage = object_schema(start=_SPAN_OFFSET, end=_SPAN_OFFSET,
+                                excerpt={"type": "string", "minLength": 1, "maxLength": 2000, **_draft_text})
+_TOOLS["nf_library_setting_impacts"] = ("Read exact setting passages and branch review status, with an optional version comparison.",
+    object_schema(optional=("setting_version_id", "scene_id", "scene_cursor", "usage_after", "impact_after"),
+                  **_setting_target, setting_version_id=_UUID, scene_id=_UUID,
+                  scene_cursor=object_schema(**_scene_order, scene_id=_UUID), usage_after=_UUID, impact_after=_UUID))
+_TOOLS["nf_library_setting_usage_record"] = ("Link an exact current manuscript passage to the adopted reviewed setting.",
+    object_schema(**_setting_target, setting_version_id=_UUID, scene_id=_UUID, revision_ref=_ARTIFACT,
+                  passage=_setting_passage, idempotency_key={**_KEY, **_draft_text}))
+_TOOLS["nf_library_setting_impact_review"] = ("Assign, recheck or close an impact against the exact selected draft and world.",
+    object_schema(**_setting_target, impact_id=_UUID, expected_epoch=_EPOCH, idempotency_key={**_KEY, **_draft_text},
+                  change={"oneOf": [
+                      object_schema(kind={"const": "ASSIGN"}, grant_id=_UUID),
+                      object_schema(kind={"const": "RECHECK"}, revision_ref=_ARTIFACT, passage=_setting_passage,
+                                    decision={"enum": ["CORRECTED", "COMPATIBLE"]}, reason={**_REASON, **_draft_text}),
+                      object_schema(kind={"const": "CLOSE"}),
+                  ]}))
+_TOOLS["nf_library_search"] = ("Search author manuscripts, editorial settings and annotations in approved library works.",
+    object_schema(optional=("after", "limit", "series_id"), universe_id=_UUID, series_id=_UUID, **_draft_search))
+_TOOLS["nf_library_search_read"] = ("Read the exact draft revision cited by an authorized cross-work search result.",
+    object_schema(optional=("scene_id",), universe_id=_UUID, world_ref=_WORLD, revision_ref=_ARTIFACT, scene_id=_UUID))
+_branch_scene = {"work_id": _UUID, "source_branch_id": _UUID, "target_branch_id": _UUID, "scene_id": _UUID}
+_TOOLS["nf_library_branch_scene_scopes"] = ("List the authorized direct manuscript forks or parent of a branch.",
+    object_schema(work_id=_UUID, branch_id=_UUID))
+_TOOLS["nf_library_branch_scene_compare"] = ("Compare one authorized candidate scene, its fork baseline and its parent's scene.",
+    object_schema(**_branch_scene))
+_TOOLS["nf_library_branch_scene_apply"] = ("Submit selected prose to the target working draft after rechecking both branches.",
+    object_schema(**_branch_scene, preview_hash={"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                  acknowledge_world_difference={"type": "boolean"}, reason={**_REASON, **_draft_text},
+                  idempotency_key={**_KEY, **_draft_text}))
+
+WORKSPACE_BACKUP_OPERATIONS = {
+    "nf_workspace_backup_list": "list",
+    "nf_workspace_backup_read": "read",
+    "nf_workspace_backup_start": "start",
+    "nf_workspace_backup_resume": "resume",
+}
+_TOOLS["nf_workspace_backup_list"] = ("List workspace backup, verification and isolated recovery receipts.",
+    object_schema(optional=("limit", "archives_only", "after"), limit={"type": "integer", "minimum": 1, "maximum": 100},
+                  archives_only={"type": "boolean"}, after=_UUID))
+_TOOLS["nf_workspace_backup_read"] = ("Read the current status and receipt of a workspace backup job.",
+    object_schema(job_id=_UUID))
+_TOOLS["nf_workspace_backup_resume"] = ("Resume an interrupted backup or restore with its recorded scope.",
+    object_schema(job_id=_UUID))
+_restore_ids = {"type": "array", "items": _UUID, "maxItems": 500, "uniqueItems": True}
+_TOOLS["nf_workspace_backup_start"] = ("Start an online backup, verification, isolated recovery or a reviewed scope selection.",
+    object_schema(optional=("backup_job_id", "work_ids", "series_ids", "preview_job_id"),
+                  operation={"enum": ["CREATE", "VERIFY", "RESTORE", "CATALOG", "PREVIEW", "RESTORE_SELECTION"]},
+                  idempotency_key={**_KEY, **_draft_text}, backup_job_id=_UUID, work_ids=_restore_ids,
+                  series_ids=_restore_ids, preview_job_id=_UUID))
+
 _VALIDATORS = {name: Draft202012Validator(schema, format_checker=FormatChecker())
                for name, (_, schema) in _TOOLS.items()}

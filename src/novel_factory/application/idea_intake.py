@@ -780,6 +780,8 @@ def _build_story(kernel, repo, work, design):
     )
     owner, wr = created["principal"], created["world_ref"]
     design_ref = _artifact(kernel, repo, work, owner, "INITIAL_STORY_DESIGN", design)
+    repo.outbox("story.design.saved", "artifact", design_ref["artifact_revision_id"],
+                {"world_ref": wr, "design_ref": design_ref}, "story-design:" + design_ref["artifact_revision_id"])
     volume, refs = create_planned_window(
         kernel,
         owner,

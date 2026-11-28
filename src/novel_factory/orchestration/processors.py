@@ -150,7 +150,8 @@ class TaskDispatcher:
                 # A completion notification must be enough to resume the drain.
                 if processor == "model" and repo.conn.scalar(text("""SELECT EXISTS (SELECT
                     FROM nf_tasks t JOIN nf_supervisor_jobs j USING(task_id)
-                    WHERE t.branch_id=:branch AND t.state='READY')"""), params):
+                    JOIN nf_branches b ON b.branch_id=t.branch_id
+                    WHERE t.branch_id=:branch AND t.state='READY' AND NOT b.queue_paused)"""), params):
                     return result
                 if processor == "compute" and repo.conn.scalar(text("""SELECT EXISTS (SELECT
                     FROM nf_outbox o WHERE o.topic='world.accepted' AND o.payload->'world_ref'->>'branch_id'=:branch

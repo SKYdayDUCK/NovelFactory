@@ -199,8 +199,8 @@ def _start(kernel, repo, gateway, owner, body, allowance_ref, snapshot_ref):
     reference = kernel.artifact(repo, anchor["initial_plan_ref"], work, kind="PLAN_REVISION")[
         "payload"
     ]
-    plan_ref = _selected(repo, work, PlanningService.selection_key(volume))
-    manifest_ref = _selected(repo, work, "PLAN_MANIFEST:" + volume)
+    plan_ref = PlanningService(kernel).selected_plan(repo, wr, volume)
+    manifest_ref = PlanningService(kernel).selected_manifest(repo, wr, volume)
     selected = kernel.artifact(repo, plan_ref, work, kind="PLAN_REVISION")["payload"]
     contract_ref = selected["volume_contract_ref"]
     contract = kernel.artifact(repo, contract_ref, work, kind="VOLUME_CONTRACT")["payload"]
@@ -294,7 +294,7 @@ def check_planner_cut(kernel, repo, task, spec, cut, snapshot_ref):
         and record["manifest_ref"] in spec["input_artifacts"]
         and snapshot_ref in spec["input_artifacts"]
         and cut == {"plane": "PLAN", "plan_manifest_ref": record["manifest_ref"]}
-        and _selected(repo, work, "PLAN_MANIFEST:" + body["next_volume_id"])
+        and PlanningService(kernel).selected_manifest(repo, spec["world_ref"], body["next_volume_id"])
         == record["manifest_ref"]
         and _selected(repo, work, "CONTINUITY:" + body["series_id"]) == snapshot_ref
         and kernel.head(repo, work, task["branch_id"]) == spec["world_ref"],

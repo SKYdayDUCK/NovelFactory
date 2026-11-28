@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from novel_factory.application.authorization import Principal
 from novel_factory.application.kernel import require
-from novel_factory.application.planning import validate_task_plan_binding
+from novel_factory.application.planning import PlanningService, validate_task_plan_binding
 from novel_factory.application.queries import WorldQueryService
 from novel_factory.application.query_policy import check_profile
 from novel_factory.contracts.registry import validate_contract
@@ -129,8 +129,8 @@ class NarrativeService:
         require(interval["end"] is not None and point_key(interval["start"]) < point_key(interval["end"]),
                 "INVALID_ARGUMENT", "Writing scene needs a finite nonempty interval")
         plan = self._artifact(repo, scene["plan_ref"], wr["work_id"], "PLAN_REVISION")
-        active = repo.one("selections", {"work_id": wr["work_id"], "selection_kind": "PLAN:" + plan["volume_id"]})
-        require(active and active["artifact_ref"] == scene["plan_ref"] and plan["input_world_ref"] == wr,
+        active = PlanningService(self.kernel).selected_plan(repo, wr, plan["volume_id"])
+        require(active == scene["plan_ref"] and plan["input_world_ref"] == wr,
                 "PLAN_SELECTION_CONFLICT", "Scene must pin the selected plan and world")
         require(set(scene["plan_node_ids"]) <= {n["node_id"] for n in plan["nodes"]}, "INVALID_ARGUMENT", "Unknown scene plan node")
         for event_ref in [*contract["event_refs"], *scene["required_event_refs"]]:
@@ -204,6 +204,9 @@ class NarrativeService:
             scope = "ARTIFACT_SELECTION:" + key
             self._invalidate(repo, wr, scope)
             self.kernel._receipt(repo, principal, wr, command, idempotency_key, request, ref)
+            repo.outbox("narrative.scene_planned", "artifact", ref["artifact_revision_id"],
+                        {"world_ref": wr, "scene_ref": ref, "scene_id": scene["scene_contract"]["scene_id"]},
+                        "scene-planned:" + ref["artifact_revision_id"])
         return ref
 
     def _writer_binding(self, repo, principal, task_id, generation, scene_ref):
@@ -240,13 +243,41 @@ class NarrativeService:
                     "literary_purpose": scene["literary_purpose"], "allowed_disclosures": deepcopy(scene["allowed_disclosures"]),
                     "entry_checks": deepcopy(scene["entry_checks"]), "exit_checks": deepcopy(scene["exit_checks"])}
 
+    def _author_scene(self, repo, spec, scene, ref):
+        require(ref in spec["input_artifacts"], "VIEW_DENIED", "Author draft is outside immutable task inputs")
+        world = spec["world_ref"]
+        source = self._artifact(repo, ref, world["work_id"], "AUTHOR_SCENE_DRAFT")
+        require(source["world_ref"] == world and source["scene_id"] == scene["scene_contract"]["scene_id"],
+                "TASK_REBIND_REQUIRED", "Author draft and writer assignment must share a scene and world version")
+        return source["fields"]
+
+    def store_author_draft(self, principal, task_id, generation, scene_ref, author_draft_ref, idempotency_key, *,
+                           declared_important_deltas=None, prior_draft_ref=None, handoff_refs=None):
+        """Stage the exact editorial text explicitly assigned to a writer task."""
+        with self.kernel.db.uow(write=False) as repo:
+            task, grant = self.kernel._task_owner(repo, principal, task_id, "ARTIFACT_WRITE")
+            require(grant["role_id"] in {"writer", "volume_director", "control_operator"}, "VIEW_DENIED", "Role cannot submit scene prose")
+            stored = repo.one("task_inputs", {"task_id": task_id, "generation": generation})
+            require(stored and fingerprint(stored["spec"]) == stored["input_hash"], "TASK_NOT_ACCEPTABLE", "Task input unavailable")
+            spec = stored["spec"]
+            require(scene_ref in spec["input_artifacts"], "VIEW_DENIED", "Scene is outside immutable task inputs")
+            scene = self._scene(repo, scene_ref, task["work_id"])
+            source = self._author_scene(repo, spec, scene, author_draft_ref)
+        return self.store_draft(principal, task_id, generation, scene_ref, source.get("scene_text"), idempotency_key,
+                                title=source.get("placement", {}).get("title", "Untitled"),
+                                declared_important_deltas=declared_important_deltas, prior_draft_ref=prior_draft_ref,
+                                handoff_refs=handoff_refs, author_draft_ref=author_draft_ref)
+
     def store_draft(self, principal, task_id, generation, scene_ref, text, idempotency_key, *, title="Untitled",
-                    declared_important_deltas=None, prior_draft_ref=None, handoff_refs=None, agent_output_ref=None):
+                    declared_important_deltas=None, prior_draft_ref=None, handoff_refs=None, agent_output_ref=None,
+                    author_draft_ref=None):
         self._key(idempotency_key)
         require(isinstance(text, str) and 0 < len(text.encode("utf-8")) <= 1_000_000, "CAPACITY_LIMIT", "Text is empty or exceeds capacity")
+        require(author_draft_ref is None or agent_output_ref is None, "INVALID_EVIDENCE", "Draft must have one source")
+        author_source = {"author_draft_ref": author_draft_ref} if author_draft_ref is not None else {}
         request = {"task_id": task_id, "generation": generation, "scene_ref": scene_ref, "text_sha256": sha256(text.encode()).hexdigest(),
                    "title": title, "declared_important_deltas": declared_important_deltas or [], "prior_draft_ref": prior_draft_ref,
-                   "handoff_refs": handoff_refs or [], "agent_output_ref": agent_output_ref}
+                   "handoff_refs": handoff_refs or [], "agent_output_ref": agent_output_ref, **author_source}
 
         from .dynamic_runtime import refresh_task, verify_task
 
@@ -254,6 +285,9 @@ class NarrativeService:
 
         def check(repo):
             task, _grant, spec, _context, scene = self._writer_binding(repo, principal, task_id, generation, scene_ref)
+            if author_draft_ref is not None:
+                source = self._author_scene(repo, spec, scene, author_draft_ref)
+                require(source.get("scene_text") == text, "INVALID_EVIDENCE", "Draft text differs from the assigned author draft")
             if agent_output_ref is not None:
                 output = self._artifact(repo, agent_output_ref, task["work_id"], "AGENT_CANDIDATE")
                 result = repo.one("task_results", {"result_id": task["current_result_id"]}) if task["current_result_id"] else None
@@ -296,7 +330,7 @@ class NarrativeService:
             "text_ref": text_ref, "input_world_ref": spec["world_ref"], "task_id": task_id, "generation": generation,
             "context_bundle_id": task["context_bundle_id"], "prior_draft_ref": prior_draft_ref, "title": title,
             "declared_important_deltas": request["declared_important_deltas"], "handoff_refs": request["handoff_refs"],
-            "agent_output_ref": agent_output_ref}, "narrative")
+            "agent_output_ref": agent_output_ref, **author_source}, "narrative")
         ref = self.kernel._blob(payload)
         with self.kernel.objects.lock(), self.kernel.db.uow() as repo:
             repo.one("works", {"work_id": task["work_id"]}, lock="update")
@@ -313,7 +347,8 @@ class NarrativeService:
             LogService.artifact(repo.conn, "NARRATIVE_DRAFT", ref["artifact_revision_id"], task["work_id"],
                                 payload, principal.principal_id, text_characters=len(text))
             self.kernel._receipt(repo, principal, spec["world_ref"], "NARRATIVE_DRAFT", idempotency_key, request, ref)
-            repo.outbox("narrative.draft", "artifact", ref["artifact_revision_id"], {"draft_ref": ref, "world_ref": spec["world_ref"]}, "draft:" + ref["artifact_revision_id"])
+            repo.outbox("narrative.draft", "artifact", ref["artifact_revision_id"],
+                        {"draft_ref": ref, "world_ref": spec["world_ref"], **author_source}, "draft:" + ref["artifact_revision_id"])
         return ref
 
     stage_draft = store_draft
@@ -457,6 +492,10 @@ class NarrativeService:
                 return old
             self.kernel._register_artifact(repo, ref, task["work_id"], payload, "ASSERTION_EXTRACTION", principal.principal_id)
             self.kernel._receipt(repo, principal, spec["world_ref"], "NARRATIVE_EXTRACTION", idempotency_key, request, ref)
+            repo.outbox("narrative.assertions_extracted", "artifact", ref["artifact_revision_id"],
+                        {"world_ref": spec["world_ref"], "extraction_ref": ref,
+                         "task_id": task_id, "generation": generation},
+                        "assertions-extracted:" + ref["artifact_revision_id"])
         return ref
 
     def _extraction(self, repo, extraction_ref, draft_ref, draft, *, allow_accepted=False):
@@ -700,6 +739,9 @@ class NarrativeService:
             repo.add("selections", {"work_id": world_ref["work_id"], "selection_kind": "NARRATIVE_CHECK:" + report_ref["artifact_revision_id"],
                                     "artifact_ref": execution_ref, "epoch": 1})
             self.kernel._receipt(repo, principal, world_ref, "NARRATIVE_RECONCILE", idempotency_key, request, receipt)
+            repo.outbox("narrative.reconciled", "artifact", report_ref["artifact_revision_id"],
+                        {"world_ref": world_ref, "reconciliation_ref": report_ref, "status": status},
+                        "narrative-reconciled:" + report_ref["artifact_revision_id"])
         return receipt
 
     def build_alignment(self, principal, draft_ref, extraction_ref, target_world_ref, idempotency_key, *, resolution_event_refs=None):

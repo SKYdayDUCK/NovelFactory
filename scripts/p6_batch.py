@@ -259,6 +259,12 @@ def writing_step(kernel, gateway, project, allowance):
             if cursor["state"] == "FROZEN" and (complete_text or cursor["reason"] == "RELEASE_INCOMPLETE"):
                 edit = frozen_editing.start(kernel, owner, work, branch)
                 if edit["status"] == "EDITORIAL_APPROVED" and complete_text:
+                    from novel_factory.application import rolling_production, story_completion
+                    with kernel.db.uow(write=False) as repo:
+                        current = rolling_production._load(kernel, repo, work, branch)
+                        decision = story_completion.current_decision(kernel, repo, current)
+                    if decision and decision["advice"]["decision"] == "CONTINUE":
+                        return result
                     from novel_factory.application.final_book_automation import advance
                     return advance(kernel, gateway, owner, work, branch)
                 if edit["status"] in PAUSES:

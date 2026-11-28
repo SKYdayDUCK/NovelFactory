@@ -191,7 +191,7 @@ def test_model_candidate_drives_change_window_and_editor(kernel_env, monkeypatch
                 with pytest.raises(RuntimeError, match="after native adoption"):
                     sup.run_once(admin, work, branch)
             with kernel.db.uow(write=False) as repo:
-                assert repo.one("selections", {"work_id":work,"selection_kind":planning.selection_key(volume)})["artifact_ref"] == reference
+                assert planning.selected_plan(repo, now, volume) == reference
         if decision == "REVOKED":
             with kernel.db.uow(write=False) as repo:
                 executing_grant = repo.one("tasks", {"task_id": editor_id})["grant_id"]
@@ -204,14 +204,14 @@ def test_model_candidate_drives_change_window_and_editor(kernel_env, monkeypatch
                 kernel.authorize(KernelRepository(conn, tables), admin, work, "ADMIN", branch))
             assert summary["pending_author_approval_count"] == int(decision == "UNRESOLVED")
             with kernel.db.uow(write=False) as repo:
-                assert repo.one("selections", {"work_id":work,"selection_kind":planning.selection_key(volume)})["artifact_ref"] == reference
+                assert planning.selected_plan(repo, now, volume) == reference
                 assert kernel.head(repo, work, branch) == now
             assert sup.run_once(admin, work, branch)["status"] == "IDLE" and len(requests) == 3
             return
         assert completed["decision"] == decision and completed["status"] == "EDITORIAL_DELIVERED"
         assert sup.run_once(admin, work, branch)["status"] == "IDLE" and len(requests) == 3
         with kernel.db.uow(write=False) as repo:
-            chosen = repo.one("selections", {"work_id":work,"selection_kind":planning.selection_key(volume)})["artifact_ref"]
+            chosen = planning.selected_plan(repo, now, volume)
             assert chosen == (next_plan if decision == "APPROVED" else reference)
             assert kernel.head(repo, work, branch) == now
             assert kernel.artifact(repo, reference, work)["payload"] == plan

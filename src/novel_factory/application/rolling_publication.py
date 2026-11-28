@@ -47,7 +47,7 @@ def _approved_request(kernel, repo, cursor, wr, volume):
     work = wr["work_id"]
     ordered = frozen_volume_scenes(kernel, repo, cursor, volume)
     accepts = [s["acceptance_ref"] for s in ordered]
-    plan_ref = _selected(repo, work, PlanningService.selection_key(volume))
+    plan_ref = PlanningService(kernel).selected_plan(repo, wr, volume)
     approval_ref = _selected(repo, work, _editorial_key(wr, plan_ref, accepts))
     if not approval_ref:
         return None

@@ -64,6 +64,9 @@ TOPICS = frozenset(
         "supervisor.enrolled",
         "workflow.wait.closed",
         "task.changed",
+        "production.queue_intake_changed",
+        "production.task_priority_changed",
+        "author.branch_archive_changed",
         "audit.recorded",
         "world.requested",
         "compute.requested",
@@ -75,7 +78,7 @@ TOPICS = frozenset(
 def route(topic, payload):
     if topic == "audit.recorded":
         return "observability"
-    if topic == "supervisor.enrolled" or (
+    if topic in {"supervisor.enrolled", "production.queue_intake_changed", "production.task_priority_changed"} or (
         topic == "task.changed" and payload.get("state") == "READY"
     ):
         return "model"

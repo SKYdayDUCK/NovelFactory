@@ -32,10 +32,11 @@ def check_enrollment(kernel, repo, owner, task, spec, cut, agent_input, route):
             and (task["role_id"], task["task_kind"]) == (role, mode) and cut["plane"] == "PLAN",
             "VIEW_DENIED", "Editorial delivery requires its registered role and fixed inputs")
     validate_contract("UUID", route["volume_id"])
-    PlanningService(kernel)._authorize(repo, owner, spec["world_ref"])
-    manifest = repo.one("selections", {"work_id": task["work_id"], "selection_kind": "PLAN_MANIFEST:" + route["volume_id"]})
-    require(manifest and manifest["artifact_ref"] in spec["input_artifacts"]
-            and cut == {"plane": "PLAN", "plan_manifest_ref": manifest["artifact_ref"]},
+    plans = PlanningService(kernel)
+    plans._authorize(repo, owner, spec["world_ref"])
+    manifest = plans.selected_manifest(repo, spec["world_ref"], route["volume_id"])
+    require(manifest and manifest in spec["input_artifacts"]
+            and cut == {"plane": "PLAN", "plan_manifest_ref": manifest},
             "VIEW_DENIED", "The task does not own this volume's selected plan cut")
     runtime = kernel.artifact(repo, agent_input["runtime_ref"], task["work_id"], kind="AGENT_RUNTIME")["payload"]
     require(runtime["skill_name"] == skill, "VIEW_DENIED", "Wrong editorial skill")
@@ -57,9 +58,8 @@ def check_enrollment(kernel, repo, owner, task, spec, cut, agent_input, route):
                 and cp["input_world_ref"] == spec["world_ref"], "VIEW_DENIED", "ChangePoint belongs to another cut")
     if "prior_plan_ref" in materials:
         prior = materials["prior_plan_ref"]
-        selected = repo.one("selections", {"work_id": task["work_id"],
-            "selection_kind": PlanningService.selection_key(route["volume_id"])})
-        require(selected and selected["artifact_ref"] == route["prior_plan_ref"]
+        selected = plans.selected_plan(repo, spec["world_ref"], route["volume_id"])
+        require(selected == route["prior_plan_ref"]
                 and prior["volume_id"] == route["volume_id"] and repo.ancestor(prior["input_world_ref"], spec["world_ref"]),
                 "VIEW_DENIED", "Prior plan does not apply to this volume")
     if name == "propose_window":

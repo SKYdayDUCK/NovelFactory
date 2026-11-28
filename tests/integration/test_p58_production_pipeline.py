@@ -109,7 +109,7 @@ def test_native_parallel_drafts_conditional_plans_and_early_review(kernel_env):
         with kernel.db.uow(write=False) as repo:
             assert kernel.head(repo, work, branch) == original
             assert not repo.many("events", {"work_id": work})
-            assert not repo.one("selections", {"work_id": work, "selection_kind": "PLAN:" + target["volume_id"]})
+            assert not PlanningService(kernel).selected_plan(repo, original, target["volume_id"])
         with pytest.raises(DomainError, match="continuity"):
             transfer_window(kernel, owner, world_ref=original, candidate_id=candidate_ids[1], idempotency_key="unsafe")
         live = {**f, "world_ref": run_command(kernel, owner, original, "SET_RELATION", {

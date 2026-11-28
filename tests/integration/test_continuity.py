@@ -1,18 +1,25 @@
 """P4-01 real release/approval/Retcon integration; prose is TEST_FIXTURE only."""
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+import json
 from uuid import uuid4
 
 import pytest
 from editorial_helpers import approve_binding, binding_for
+from fastapi.testclient import TestClient
 from test_history_repair import _reviewed_gift_repair
 from test_release import accept_draft, release_request, setup_batch, write_scene
 
 from novel_factory.application.continuity import ContinuityService
+from novel_factory.application.external_story_completion import decide, prepare
+from novel_factory.application.library import LibraryBinding, LibraryWork
+from novel_factory.application.mcp_runtime import AuthorDeskBinding, McpRuntime
 from novel_factory.application.release import ReleaseService
+from novel_factory.application.world_drafts import FULL_STORY, WorldDraftService
 from novel_factory.domain.editorial import text_span
 from novel_factory.domain.errors import DomainError
 from novel_factory.fixtures import point
+from novel_factory.interfaces.http import create_app
 
 pytestmark = [pytest.mark.postgres, pytest.mark.integration]
 
@@ -274,6 +281,65 @@ def test_retcon_propagates_to_later_volumes_and_requires_fresh_evidence(kernel_e
     assert current["snapshot"]["historical_release_ordinals"] == [1, 2]
     assert ReleaseService(k).export_release(p, wid, first["release_ref"]) == old_export
     assert s.publish(p, wid, pub) == rewritten
+    releases = successor["ordered_release_refs"]
+    with pytest.raises(DomainError) as unreviewed:
+        prepare(k, p, new, releases, uid(), continuity_ref=initial_receipt["snapshot_ref"])
+    assert unreviewed.value.code == "CONTINUITY_CONFLICT"
+    with pytest.raises(DomainError) as reordered:
+        prepare(k, p, new, list(reversed(releases)), uid(), continuity_ref=rewritten["snapshot_ref"])
+    assert reordered.value.code == "CONTINUITY_CONFLICT"
+    with pytest.raises(DomainError) as no_continuity:
+        prepare(k, p, new, releases, uid())
+    assert no_continuity.value.code == "INVALID_EVIDENCE"
+    with pytest.raises(DomainError) as omitted_prefix:
+        prepare(k, p, new, [third["release_ref"]], uid())
+    assert omitted_prefix.value.code == "RELEASE_INCOMPLETE"
+
+    assignment = prepare(k, p, new, releases, uid(), continuity_ref=rewritten["snapshot_ref"])
+    edition = assignment["edition"]
+    assert [item["release_ref"] for item in edition["volumes"]] == releases
+    report = {"assignment_id": assignment["assignment_id"], "edition_sha256": assignment["edition_sha256"],
+        "advice": {"decision": "COMPLETE", "reason": "Deterministic reading fixture.", "unfulfilled_commitments": []},
+        "readings": [
+            {"scene_id": passage["scene_id"], "text_sha256": passage["text_ref"]["sha256"],
+             "quote": k.objects.read(passage["text_ref"]["sha256"]).decode("utf-8")}
+            for passage in edition["passages"]
+        ]}
+    stdout = json.dumps(report, ensure_ascii=False).encode("utf-8")
+    completion = decide(k, p, new, assignment["assignment_ref"], stdout, "Test reader", uid())
+    assert len(edition["passages"]) == 6
+
+    def author_reader(branch):
+        return k.issue_grant(p, wid, role_id="human_editor", branch_ids=[branch],
+            capabilities=["READ", "PLAN_READ"], planes=["PLAN", "WORLD", "BELIEF"],
+            max_story_time=FULL_STORY)
+
+    old_access, new_access = (author_reader(wr["branch_id"]) for wr in (old, new))
+    old_reader, new_reader = old_access["principal"], new_access["principal"]
+    limited = WorldDraftService(k, new_reader, wid, new["branch_id"])
+    event = next(item for item in limited.history(topic="story.external_completion.decided")["entries"]
+                 if item["revision_ref"] == completion["decision_ref"])
+    assert "can_read_evidence" not in event
+    with pytest.raises(DomainError) as denied:
+        limited.evidence(event["event_id"], view="original_review")
+    assert denied.value.code == "VIEW_DENIED"
+    history = (LibraryWork(wid, old["branch_id"], old_reader),)
+    binding = AuthorDeskBinding(wid, new["branch_id"], history_works=history)
+    allowed = McpRuntime(k, new_reader, binding).author_desk()
+    assert allowed.history(topic="story.external_completion.decided")["entries"][0]["can_read_evidence"]
+    raw = allowed.evidence(event["event_id"], view="original_review")
+    assert raw["content"]["text"] == stdout.decode()
+    path = f"/api/v1/works/{wid}/branches/{new['branch_id']}/world-draft/evidence"
+    credentials = {"Authorization": f"Bearer {new_access['token']}"}
+    request_body = {"event_id": event["event_id"], "view": "original_review"}
+    library = LibraryBinding(wid, new["branch_id"], history)
+    with TestClient(create_app(k, library_bindings={new_reader: library})) as desktop:
+        assert desktop.post(path, headers=credentials, json=request_body).json() == raw
+        k.revoke_grant(p, old_reader.grant_id)
+        assert desktop.post(path, headers=credentials, json=request_body).status_code == 403
+    with pytest.raises(DomainError) as revoked:
+        allowed.evidence(event["event_id"], view="original_review")
+    assert revoked.value.code == "VIEW_DENIED"
     with k.db.uow(write=False) as repo:
         assert k.head(repo, wid) == new
         assert k.revision(repo, old)["selection"][old_event["occurrence_id"]] == old_event["event_version_id"]
@@ -284,6 +350,9 @@ def test_retcon_propagates_to_later_volumes_and_requires_fresh_evidence(kernel_e
         series_id=initial["series_id"], prior=rewritten["snapshot_ref"])
     pub, _, _ = qualify(s, p, scoped_reviewer, wid, resumed)
     appended = s.publish(p, wid, pub)
+    with pytest.raises(DomainError) as superseded:
+        decide(k, p, new, assignment["assignment_ref"], stdout, "Test reader", uid())
+    assert superseded.value.code == "CONTINUITY_CONFLICT"
     continued = s.inspect(p, wid, appended["snapshot_ref"])
     assert continued["qualification"] == "NO_NEW_IMPACT_SINCE_REVIEW"
     assert continued["snapshot"]["entry_evidence_status"][resource["entry_id"]] == "HISTORICAL_SOURCE_ONLY"

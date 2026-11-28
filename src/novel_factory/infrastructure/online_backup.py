@@ -98,6 +98,7 @@ class OnlineBackupService(BackupService):
                 manifest["database_snapshot"] = database_snapshot(conn)
                 rows = conn.execute(text("SELECT hash, size FROM nf_objects ORDER BY hash")).mappings().all()
                 dump = self._tool("pg_dump", ["--format=custom", "--no-owner", "--no-acl",
+                                  "--exclude-schema=nf_backup_maintenance",
                                   "--snapshot=" + snapshot, "--file", str(dest / "database.dump")], self.engine.url)
                 with (dest / "database.dump").open("r+b") as stream:
                     os.fsync(stream.fileno())

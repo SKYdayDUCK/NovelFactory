@@ -118,6 +118,7 @@ class RuntimeTaskService:
             return PreparedRuntimeTask(principal, created, spec, prepared, manifest, None, None, frozen.private_token)
         worker = "runtime:" + task_id
         task = self.kernel.claim_task(principal, worker, task_id=task_id, lease_seconds=lease_seconds)
+        require(task, "TASK_NOT_ACCEPTABLE", "The runtime task is waiting for an available queue")
         context = WorldQueryService(self.kernel).context_compile(principal, {
             "schema_version": "2.1", "task_id": task_id, "generation": task["generation"],
             "recipe_id": profiles()[spec["role_id"]]["allowed_recipes"][0], "input_manifest_ref": manifest,

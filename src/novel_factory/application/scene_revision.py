@@ -1,12 +1,8 @@
 """Stage an authorized writer revision after a fully delivered, version-bound reading."""
 from ..domain.canonical import fingerprint
+from ..domain.review_gate import blocking_review_issues as editorial_blockers
 from .kernel import require
 from .quality_memory import PAUSED, plan_repair, reflect_repair
-
-
-def editorial_blockers(issues):
-    return [issue for issue in issues if issue["disposition"] in {"OPEN", "ACCEPT"}
-            and (issue["severity"] == "BLOCKER" or issue["issue_kind"] == "CHANGE_REQUEST")]
 
 
 def _archive(node):

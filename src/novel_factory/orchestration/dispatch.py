@@ -1,7 +1,7 @@
 """Admission for live, project-bound supervisors. No controller may claim for another."""
 from sqlalchemy import text
 
-from novel_factory.orchestration.tasks import MAINTENANCE_GATE
+from novel_factory.orchestration.tasks import queue_gate
 
 _NEXT = text("""
     WITH active AS MATERIALIZED (
@@ -13,6 +13,7 @@ _NEXT = text("""
         FROM nf_dispatch_waiters q
         JOIN nf_tasks t ON q.branch_id=t.branch_id
         JOIN nf_task_fairness f USING(work_id, task_kind)
+        JOIN nf_branches b ON b.branch_id=t.branch_id AND b.work_id=t.work_id
         -- Keep the enrollment attached to its primary-key task. Joining the
         -- repeated policy/epoch values first can multiply every grant by every job.
         JOIN LATERAL (
@@ -23,7 +24,7 @@ _NEXT = text("""
         LEFT JOIN nf_runtime_org_share ro ON ro.organization=route.scope->>'organization'
         JOIN nf_grants g ON g.grant_id=t.grant_id
         JOIN nf_works w ON w.work_id=t.work_id
-        WHERE q.valid_until > statement_timestamp() AND t.state='READY'
+        WHERE q.valid_until > statement_timestamp() AND t.state='READY' AND NOT b.queue_paused
           AND NOT EXISTS (SELECT FROM nf_quota_retry_deadlines d
                           WHERE (d.task_id,d.generation)=(t.task_id,t.generation)
                             AND d.retry_not_before > statement_timestamp())
@@ -55,7 +56,7 @@ _NEXT = text("""
             CASE WHEN q.requested_at < statement_timestamp()-interval '30 seconds' THEN q.requested_at END,
             CASE WHEN route.scope IS NOT NULL THEN coalesce(ro.virtual_finish,0) END NULLS FIRST,
             CASE WHEN route.scope IS NOT NULL THEN coalesce(rw.virtual_finish,0) END NULLS FIRST,
-            q.requested_at, q.branch_id, f.last_served_at, t.created_at, t.task_id LIMIT 1
+            q.requested_at, q.branch_id, f.last_served_at, t.priority DESC, t.created_at, t.task_id LIMIT 1
         FOR UPDATE OF t SKIP LOCKED FOR SHARE OF g,w SKIP LOCKED
     )
     SELECT task_id::text FROM next_job WHERE branch_id=:branch
@@ -74,8 +75,11 @@ def next_job(conn, work, branch, *, transport="postgres"):
     the slot and commit the kernel claim in this same transaction, before I/O.
     """
     params = {"work": work, "branch": branch}
-    conn.execute(text("SELECT pg_advisory_xact_lock(:gate)"), {"gate": MAINTENANCE_GATE + 1})
+    queue_gate(conn)
     if (transport == "redis") != redis_enabled(conn, work, branch):
+        return None
+    if conn.scalar(text("SELECT queue_paused FROM nf_branches WHERE work_id=:work AND branch_id=:branch"),
+                   params):
         return None
     conn.execute(text("LOCK TABLE nf_dispatch_limits IN SHARE MODE"))
     conn.execute(text("DELETE FROM nf_dispatch_waiters WHERE valid_until <= statement_timestamp()"))

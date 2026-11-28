@@ -25,8 +25,6 @@ def advance(kernel, gateway, owner, work, branch):
                  for ref in edit["binding"]["ordered_draft_refs"]]
     revision = {}
     if review:
-        require(review["world_ref"] == request["world_ref"] and review["final_volume_id"] == request["volume_id"],
-                "REVIEW_SELECTION_CONFLICT", "The selected blind review belongs to a different final edition")
         same = review["submission_hash"] == fingerprint(request)
         if same and review["state"] == "ASSESSED":
             if review["result"]["status"] not in {"QUALITY_TARGET_MET", "QUALITY_PASS_TARGET_NOT_MET"}:

@@ -15,6 +15,10 @@ SCRIPTS = {
     "init-sample": "bootstrap_p5_m0.py",
     "init-book": "p58_bootstrap_book.py",
     "grant-resume": "provision_resume.py",
+    "grant-author": "provision_author.py",
+    "stage-author-draft": "stage_author_draft.py",
+    "complete-book": "complete_book.py",
+    "desktop": "run_desktop.py",
     "supervisor": "run_supervisor.py",
     "processor": "run_processor.py",
 }

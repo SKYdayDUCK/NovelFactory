@@ -52,8 +52,15 @@ def main() -> int:
         parser.error(f"requires PostgreSQL 17, got {version}")
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         parser.error("initdb must run as a non-root user; use the supplied Docker Compose")
-    temporary = args.data_dir is None
-    root = Path(tempfile.mkdtemp(prefix="nf-pg17-")) if temporary else args.data_dir.resolve()
+    if args.data_dir is None and not args.keep:
+        with tempfile.TemporaryDirectory(prefix="nf-pg17-") as directory:
+            return run_cluster(parser, args, pg_bin, version, command, Path(directory))
+    root = args.data_dir.resolve() if args.data_dir else Path(tempfile.mkdtemp(prefix="nf-pg17-"))
+    print("Retaining PostgreSQL cluster:", root, flush=True)
+    return run_cluster(parser, args, pg_bin, version, command, root)
+
+
+def run_cluster(parser, args, pg_bin, version, command, root):
     root.mkdir(parents=True, exist_ok=True)
     marker = root / "NF_ISOLATED_TEST_CLUSTER.json"
     data = root / "data"
@@ -160,11 +167,6 @@ def main() -> int:
                 "finished_at_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
             })
             (logs / "postgres_session.json").write_text(json.dumps(run, indent=2) + "\n")
-            if temporary and not args.keep:
-                if logs.is_relative_to(root):
-                    print("Temporary PostgreSQL logs:", logs, "(use --log-dir to retain)", flush=True)
-                else:
-                    shutil.rmtree(root)
     return returncode
 
 

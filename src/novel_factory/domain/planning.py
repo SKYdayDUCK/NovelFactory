@@ -5,11 +5,13 @@ prerequisites hold at the input cut, not that a proposed future has occurred.
 """
 from __future__ import annotations
 
+from collections import deque
 from copy import deepcopy
 from decimal import Decimal
 
 from novel_factory.domain.errors import DomainError
 from novel_factory.domain.reducer import lifecycle_at, resource_at, state_at
+from novel_factory.domain.temporal import contains, point_key
 
 
 def _require(condition, code, message):
@@ -23,6 +25,7 @@ def validate_graph(plan):
     _require(set(plan["published_prefix_node_ids"]) <= nodes.keys(), "INVALID_ARGUMENT",
              "Published prefix references an unknown plan node")
     successors = {key: [] for key in nodes}
+    incoming = dict.fromkeys(nodes, 0)
     seen = set()
     for edge in plan["dependencies"]:
         source, target = edge["source_node_id"], edge["target_node_id"]
@@ -33,80 +36,161 @@ def validate_graph(plan):
         seen.add(identity)
         if edge["kind"] == "HARD_PREREQUISITE":
             successors[source].append(target)
-    visiting, visited = set(), set()
-
-    def visit(node):
-        _require(node not in visiting, "PLAN_CYCLE", "Hard plan prerequisites contain a cycle")
-        if node in visited:
-            return
-        visiting.add(node)
-        for target in successors[node]:
-            visit(target)
-        visiting.remove(node)
-        visited.add(node)
-
-    for node in nodes:
-        visit(node)
+            incoming[target] += 1
+    roots = deque(node for node, count in incoming.items() if count == 0)
+    visited = 0
+    while roots:
+        visited += 1
+        for target in successors[roots.popleft()]:
+            incoming[target] -= 1
+            if incoming[target] == 0:
+                roots.append(target)
+    _require(visited == len(nodes), "PLAN_CYCLE", "Hard plan prerequisites contain a cycle")
     selected = [o for o in plan["decision"]["considered_options"] if o["disposition"] == "SELECTED"]
     _require(len(selected) == 1, "INVALID_ARGUMENT", "A planning decision selects exactly one option")
     option_ids = [o["option_id"] for o in plan["decision"]["considered_options"]]
     _require(len(option_ids) == len(set(option_ids)), "INVALID_ARGUMENT", "Decision option identities repeat")
 
 
-def condition_result(condition, snapshot, selection):
+def _covered(frontiers, subjects, at):
+    return all(subject in frontiers and point_key(at) < point_key(frontiers[subject]) for subject in subjects)
+
+
+def _event_before(selection, event, order, before):
+    selected = selection.get(event["occurrence_id"])
+    if selected and selected != event["event_version_id"]:
+        return "BROKEN"
+    if not selected or not order:
+        return "UNRESOLVED"
+    if order["kind"] == "EXACT":
+        return "SATISFIED" if point_key(order["at"]) < point_key(before) else "BROKEN"
+    if order["kind"] == "BOUNDED":
+        if point_key(order["latest"]) < point_key(before):
+            return "SATISFIED"
+        if point_key(order["earliest"]) >= point_key(before):
+            return "BROKEN"
+    return "UNRESOLVED"
+
+
+def _state_equals(answer, expected, *, members=False):
+    if answer["value_status"] == "UNRESOLVED":
+        return "UNRESOLVED"
+    value = answer["data"]
+    if members and isinstance(value, list):
+        return "SATISFIED" if any(row["object_value"] == expected for row in value) else "BROKEN"
+    return "SATISFIED" if answer["value_status"] == "VALUE" and value == expected else "BROKEN"
+
+
+def _belief_result(snapshot, condition, frontiers):
+    subject, actor, at = (condition[key] for key in ("subject_id", "actor_id", "at"))
+    if not _covered(frontiers, (subject, actor), at):
+        return "UNRESOLVED"
+    predicate, expected = condition["predicate"], condition["expected_value"]
+    attribution = _state_equals(state_at(snapshot, subject, predicate, at, actor_id=actor, known_at=at), expected)
+    if attribution != "SATISFIED":
+        return attribution
+    truth = _state_equals(state_at(snapshot, subject, predicate, at), expected, members=True)
+    if truth == "UNRESOLVED":
+        return truth
+    mistaken = condition["intent"] == "INTENTIONAL_MISBELIEF"
+    return "SATISFIED" if mistaken == (truth == "BROKEN") else "BROKEN"
+
+
+def _rule_result(snapshot, condition, frontiers):
+    subject, rule, at = (condition[key] for key in ("subject_id", "rule_id", "at"))
+    if not _covered(frontiers, (subject, rule), at):
+        return "UNRESOLVED"
+    history = [row for row in snapshot["relations"] if row["plane"] == "WORLD"
+               and row["subject_id"] == subject and row["predicate"] == "governed_by"
+               and row["object_value"] == {"kind": "ENTITY", "entity_id": rule}]
+    if not history:
+        return "UNRESOLVED"
+    return "SATISFIED" if any(contains(row["valid_time"], at) for row in history) else "BROKEN"
+
+
+def condition_result(condition, snapshot, selection, *, frontiers=None, event_times=None):
     """SATISFIED / BROKEN / UNRESOLVED at the supplied accepted cut.
 
     No absence of a value is interpreted as false. Resource/relationship
     conditions describe current feasibility, never guaranteed future outcomes.
     """
     kind = condition["kind"]
+    at = condition.get("at")
+    frontiers = frontiers or {}
     if kind == "ENTITY_ACTIVE":
         state = lifecycle_at(snapshot, condition["subject_id"])
         if state is None:
             return "UNRESOLVED"
         return "SATISFIED" if state == "ACTIVE" else "BROKEN"
     if kind == "STATE_EQUALS":
-        answer = state_at(snapshot, condition["subject_id"], condition["predicate"])
-        if answer["value_status"] == "UNRESOLVED":
+        subject = condition["subject_id"]
+        if at is not None and not _covered(frontiers, (subject,), at):
             return "UNRESOLVED"
-        return "SATISFIED" if answer["value_status"] == "VALUE" and answer["data"] == condition["expected_value"] else "BROKEN"
+        answer = state_at(snapshot, subject, condition["predicate"], at)
+        return _state_equals(answer, condition["expected_value"], members=at is not None)
     if kind == "RESOURCE_AT_LEAST":
-        if condition["account_id"] not in snapshot["entities"] or condition["resource_id"] not in snapshot["entities"]:
+        account, resource = condition["account_id"], condition["resource_id"]
+        if account not in snapshot["entities"] or resource not in snapshot["entities"]:
             return "UNRESOLVED"
-        balance = resource_at(snapshot, condition["account_id"], condition["resource_id"], condition["unit"])
+        if at is not None:
+            if not _covered(frontiers, (account, resource), at):
+                return "UNRESOLVED"
+            if any(point_key(snapshot["entities"][identifier]["created_at"]) > point_key(at)
+                   for identifier in (account, resource)):
+                return "BROKEN"
+            if not any(row["account_id"] == account and row["resource_id"] == resource
+                       and row["unit"] == condition["unit"] and point_key(row["at"]) <= point_key(at)
+                       for row in snapshot["resource_history"]):
+                return "UNRESOLVED"
+        balance = resource_at(snapshot, account, resource, condition["unit"], at)
         return "SATISFIED" if Decimal(balance["quantity"]) >= Decimal(condition["quantity"]) else "BROKEN"
     if kind == "EVENT_SELECTED":
         event = condition["event_ref"]
         return "SATISFIED" if selection.get(event["occurrence_id"]) == event["event_version_id"] else "BROKEN"
+    if kind == "EVENT_BEFORE":
+        event = condition["event_ref"]
+        return _event_before(selection, event, (event_times or {}).get(event["event_version_id"]), condition["before"])
+    if kind == "BELIEF_EQUALS":
+        return _belief_result(snapshot, condition, frontiers)
+    if kind == "RULE_IN_FORCE":
+        return _rule_result(snapshot, condition, frontiers)
     raise DomainError("INVALID_ARGUMENT", "Unknown planning precondition")
 
 
-def affected_nodes(plan, snapshot, selection):
+def affected_nodes(plan, snapshot, selection, *, include_declared_blocks=False, evaluate=None):
     """Propagate hard failures, while soft/alternative edges request review."""
     validate_graph(plan)
-    broken, review = set(), set()
+    if evaluate is None:
+        def evaluate(condition):
+            return condition_result(condition, snapshot, selection)
+    suggested_review, required_review, conflict = (1, 2, 3)
+    scores = {}
     for node in plan["nodes"]:
+        if include_declared_blocks and node["status"] in {"BLOCKED", "ABANDONED"}:
+            scores[node["node_id"]] = conflict
+            continue
         if node["status"] in {"REALIZED", "ABANDONED"}:
             continue
-        results = [condition_result(c, snapshot, selection) for c in node["hard_preconditions"]]
+        results = [evaluate(condition) for condition in node["hard_preconditions"]]
         if "BROKEN" in results:
-            broken.add(node["node_id"])
-        elif "UNRESOLVED" in results:
-            review.add(node["node_id"])
-    direct = set(broken)
-    changed = True
-    while changed:
-        before = (len(broken), len(review))
-        for edge in plan["dependencies"]:
-            source, target = edge["source_node_id"], edge["target_node_id"]
-            if source in broken:
-                (broken if edge["kind"] == "HARD_PREREQUISITE" else review).add(target)
-            elif source in review:
-                review.add(target)
-        changed = before != (len(broken), len(review))
-    review -= broken
-    return {"direct": sorted(direct), "blocked": sorted(broken), "review": sorted(review),
-            "affected": sorted(broken | review)}
+            scores[node["node_id"]] = conflict
+        elif "UNRESOLVED" in results or (include_declared_blocks and node["status"] == "REVIEW_REQUIRED"):
+            scores[node["node_id"]] = required_review
+    direct = sorted(node for node, score in scores.items() if score == conflict)
+    followers = {node["node_id"]: [] for node in plan["nodes"]}
+    for edge in plan["dependencies"]:
+        followers[edge["source_node_id"]].append((edge["target_node_id"], edge["kind"] == "HARD_PREREQUISITE"))
+    queue = deque(scores)
+    while queue:
+        source = queue.popleft()
+        for target, hard in followers[source]:
+            score = scores[source] if hard else suggested_review
+            if score > scores.get(target, 0):
+                scores[target] = score
+                queue.append(target)
+    return {"direct": direct, "blocked": sorted(node for node, score in scores.items() if score == conflict),
+            "required_review": sorted(node for node, score in scores.items() if score == required_review),
+            "review": sorted(node for node, score in scores.items() if score < conflict), "affected": sorted(scores)}
 
 
 def replan_nodes(plan, impact, replacements, additional_nodes=(), additional_dependencies=()):

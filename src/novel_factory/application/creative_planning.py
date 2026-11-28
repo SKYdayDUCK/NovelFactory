@@ -53,10 +53,11 @@ def _current_anchor(kernel, repo, task, wr, ref, context):
     work = wr["work_id"]
     require(kernel.head(repo, work, wr["branch_id"]) == wr, "HEAD_CONFLICT", "The frozen world has advanced")
     plan = kernel.artifact(repo, ref, work, kind="PLAN_REVISION")["payload"]
-    selected = repo.one("selections", {"work_id": work, "selection_kind": PlanningService.selection_key(plan["volume_id"])})
-    manifest = repo.one("selections", {"work_id": work, "selection_kind": "PLAN_MANIFEST:" + plan["volume_id"]})
-    require(plan["input_world_ref"] == wr and selected and selected["artifact_ref"] == ref
-            and manifest and manifest["artifact_ref"] == context["read_cut"]["knowledge_cut"]["plan_manifest_ref"],
+    plans = PlanningService(kernel)
+    selected = plans.selected_plan(repo, wr, plan["volume_id"])
+    manifest = plans.selected_manifest(repo, wr, plan["volume_id"])
+    require(plan["input_world_ref"] == wr and selected == ref
+            and manifest and manifest == context["read_cut"]["knowledge_cut"]["plan_manifest_ref"],
             "STALE_PLAN", "Planning anchor or assigned PLAN manifest is stale")
     return plan
 

@@ -18,6 +18,7 @@ from novel_factory.application import (
 )
 from novel_factory.application.rolling_production import rolling_status
 from novel_factory.application.supervisor import RuntimeSupervisor
+from novel_factory.application.world_drafts import FULL_STORY, WorldDraftService
 from novel_factory.domain.book_review import RUBRIC
 from novel_factory.infrastructure.runtime_providers import RuntimeModelAdapter
 
@@ -39,11 +40,17 @@ def _editorial(phase, text):
         "issue_decisions": []}
 
 
-@pytest.mark.parametrize("missing_first", [False, True, "book_rework", "format_error", "policy", "story_continuation"])
+@pytest.mark.parametrize("missing_first", [False, True, "book_rework", "format_error", "policy", "story_continuation", "rework_then_continue"])
 def test_native_editing_blind_reading_restart_and_final_freeze(kernel_env, monkeypatch, missing_first):
     k = kernel_env["kernel"]
-    continuation = missing_first == "story_continuation"
-    gateway, owner, wr, _, _ = synthetic_production(k, monkeypatch, lengths=[7], target=(6, 10), harness=continuation)
+    rework_then_continue = missing_first == "rework_then_continue"
+    continuation = missing_first == "story_continuation" or rework_then_continue
+    if rework_then_continue:
+        from novel_factory.application import story_completion
+
+        monkeypatch.setattr(story_completion, "INLINE_PRIOR_MAX_BYTES", 1)
+    gateway, owner, wr, _, _ = synthetic_production(k, monkeypatch, lengths=[7], target=(6, 10),
+                                                    harness=missing_first == "story_continuation")
     work, branch = wr["work_id"], wr["branch_id"]
     if continuation:
         with k.objects.lock(), k.db.uow() as repo:
@@ -113,13 +120,13 @@ def test_native_editing_blind_reading_restart_and_final_freeze(kernel_env, monke
                             "observation": "Synthetic reading note."} for p in packet["passages"]]
             else:
                 citation = {key: packet["observations"][0][key] for key in ("scene", "start", "quote")}
-                low = missing_first == "book_rework" and len(scored) < 2
+                low = (missing_first == "book_rework" or rework_then_continue) and len(scored) < 2
                 scored.append(tid)
                 summary = {"scores": {key: {**citation, "score": maximum // 2 if low else maximum,
                                            "reason": "Synthetic assessment.", "improvement": "Synthetic precise revision."}
                                       for key, maximum in RUBRIC.items()}, "vetoes": []}
             payload = {"summary": json.dumps(summary), "issues": [], "counterinterpretations": [], "evidence_refs": []}
-        elif continuation and not job.get("frozen_editing"):
+        elif continuation and not job.get("frozen_editing") and not job.get("returned_edition"):
             if job.get("production_node"):
                 view = materialize_review_input(k, user, refs) if refs else user
                 view["context"] = identity
@@ -140,17 +147,14 @@ def test_native_editing_blind_reading_restart_and_final_freeze(kernel_env, monke
                                "counterinterpretations": [], "evidence_refs": []}
         elif job.get("returned_edition"):
             if not native:
-                before = next(json.loads(row["content"])["text"] for row in user["authorized_materials"]
-                              if "text" in json.loads(row["content"]))
+                if "creative_materials" in user:
+                    before = user["creative_materials"]["prose"][-1]
+                else:
+                    before = next(json.loads(row["content"])["text"] for row in user["authorized_materials"]
+                                  if "text" in json.loads(row["content"]))
                 payload = {"text": before + "字", "important_deltas": [], "event_refs": [], "evidence_refs": []}
             else:
-                with k.db.uow(write=False) as repo:
-                    reads = [k.artifact(repo, ref, work)["payload"] for ref in refs]
-                delivered = {json.dumps(r["arguments"]["artifact_ref"], sort_keys=True): r["result"]["structuredContent"]
-                             for r in reads if r["tool"] == "nf_review_material"}
-                user["authorized_materials"] = [{"artifact_ref": item["artifact_ref"],
-                    "content": json.dumps(delivered[json.dumps(item["artifact_ref"], sort_keys=True)])}
-                    for item in user["authorized_materials"]]
+                user = materialize_review_input(k, user, refs)
                 user["context"] = identity
                 payload = answer(user)
         else:
@@ -168,8 +172,17 @@ def test_native_editing_blind_reading_restart_and_final_freeze(kernel_env, monke
                                    for ref in refs if k.artifact(repo, ref, work)["payload"]["tool"] == "nf_review_material"
                                    and "commitments" in k.artifact(repo, ref, work)["payload"]["result"]["structuredContent"])
                 earlier = sources["previous_passages"]
-                if earlier:
-                    assert len(earlier) == 1 and earlier[0]["text"] == "字" * 7
+                previous_readings = sources.get("previous_volume_readings", [])
+                if previous_readings:
+                    assert rework_then_continue and sources["version"] == 2 and not earlier
+                    (reading,) = previous_readings
+                    assert reading["scene_count"] == 1
+                    with k.db.uow(write=False) as repo:
+                        report = k.artifact(repo, reading["report_ref"], work, kind="REVIEW_REPORT")["payload"]
+                        assert report["coverage_complete"] and report["submission"]["coverage_refs"]
+                if earlier or previous_readings or (rework_then_continue and not scored):
+                    if earlier:
+                        assert len(earlier) == 1 and earlier[0]["text"] == "字" * 7
                     payload = {"decision": "COMPLETE", "reason": "Synthetic core choice has its visible final consequence.",
                                "unfulfilled_commitments": []}
                 else:
@@ -199,7 +212,7 @@ def test_native_editing_blind_reading_restart_and_final_freeze(kernel_env, monke
         RuntimeSupervisor(k, gateway).run_once(owner, work, branch)
         edit = frozen_editing.status(k, owner, work, branch)
         assert edit["status"] != "EDITING_BLOCKED", edit
-        if continuation:
+        if continuation and not rework_then_continue:
             cursor = rolling_status(k, owner, work, branch)
             with k.db.uow(write=False) as repo:
                 full = rolling_production._load(k, repo, work, branch)
@@ -225,15 +238,32 @@ def test_native_editing_blind_reading_restart_and_final_freeze(kernel_env, monke
             break
     assert state["state"] == "ASSESSED", state
     assert len(blind_seen) == len(set(blind_seen)) == 4
-    if missing_first == "book_rework":
+    if missing_first == "book_rework" or rework_then_continue:
         assert state["result"]["status"] == "P6_QUALITY_NOT_MET"
         assert final_book_automation.advance(k, gateway, owner, work, branch)["status"] == "BOOK_REWORK_ENROLLED"
-        for _ in range(150):
-            RuntimeSupervisor(k, gateway).run_once(owner, work, branch)
+        turns = []
+        for _ in range(240 if rework_then_continue else 150):
+            result = RuntimeSupervisor(k, gateway).run_once(owner, work, branch)
+            tick = (result.get("status"), result.get("state"), result.get("reason"))
+            if not turns or turns[-1] != tick:
+                turns.append(tick)
             edit = frozen_editing.status(k, owner, work, branch)
             assert edit["status"] not in {"EDITING_BLOCKED", "EDITION_REVISION_BLOCKED"}, edit
+            if rework_then_continue:
+                with k.db.uow(write=False) as repo:
+                    cursor = rolling_production._load(k, repo, work, branch)
+                    editing = frozen_editing._state(k, repo, work, branch)
+                    volume = rolling_production._window(k, repo, cursor)["volume_id"]
+                if cursor["state"] == "FROZEN" and editing["volume"] != volume:
+                    frozen_editing.start(k, owner, work, branch)
+                    continue
+                if cursor["frozen_chapters"] != 2 or editing["volume"] != cursor["final_volume_id"]:
+                    continue
             if edit["status"] == "EDITORIAL_APPROVED":
                 break
+        if rework_then_continue:
+            assert (cursor["state"], cursor["frozen_chapters"], cursor["chapter_count"]) == ("FROZEN", 2, 2), (
+                cursor.get("reason"), turns[-12:], editing["status"], editing["volume"], cursor["final_volume_id"])
         assert edit["status"] == "EDITORIAL_APPROVED", edit
         assert final_book_automation.advance(k, gateway, owner, work, branch)["status"] == "FINAL_BOOK_REVIEW_ENROLLED"
         for _ in range(70):
@@ -249,6 +279,32 @@ def test_native_editing_blind_reading_restart_and_final_freeze(kernel_env, monke
     before = list(sent)
     assert final_book_automation.advance(k, gateway, owner, work, branch) == frozen
     assert sent == before
+
+    editor = k.issue_grant(
+        owner, work, role_id="human_editor", branch_ids=[branch],
+        capabilities=["READ", "PLAN_READ"], planes=["PLAN", "WORLD"], max_story_time=FULL_STORY,
+    )["principal"]
+    desk = WorldDraftService(k, editor, work, branch)
+    with k.db.uow(write=False) as repo:
+        log = repo.author_history_page(
+            work, branch, ["literary.review.changed", "story.completion.decided", "release.frozen"], None, 100
+        )
+    review_event = next(row for row in log if row["payload"].get("round_ref") == state["round_ref"])
+    review = desk.evidence(review_event["outbox_id"])["content"]
+    assert review["result"] == state["result"] and len(review["score_refs"]) == 2
+    assert review["text_sha256"] == state["text_sha256"]
+    assert {"readers", "authorization", "budget_id", "packets"}.isdisjoint(review)
+    earlier_review = next(row for row in log if row["payload"].get("review_state") == "READING")
+    assert desk.evidence(earlier_review["outbox_id"])["content"]["result"] is None
+    release_event = next(row for row in log if row["payload"].get("release_ref") == frozen["release_ref"])
+    assert desk.evidence(release_event["outbox_id"])["artifact_ref"] == frozen["release_ref"]
+    if continuation:
+        for decision in ("CONTINUE", "COMPLETE"):
+            decided = next(row for row in log if row["payload"].get("decision") == decision)
+            story = desk.evidence(decided["outbox_id"])["content"]
+            assert story["decision"] == decision and story["reason"] and story["sources_ref"]
+            assert bool(story["unfulfilled_commitments"]) == (decision == "CONTINUE")
+
     with k.db.uow(write=False) as repo:
         if continuation:
             from novel_factory.application import story_completion
@@ -257,7 +313,9 @@ def test_native_editing_blind_reading_restart_and_final_freeze(kernel_env, monke
             assert cursor["frozen_chapters"] == cursor["chapter_count"] == 2 and cursor["target_chapters"] == 1
             assert len(cursor["release_refs"]) == 1 and cursor["continuity_ref"]
             assert story_completion.current_decision(k, repo, cursor)["advice"]["decision"] == "COMPLETE"
-            assert len(repo.many("receipts", {"work_id": work, "command_type": "STORY_COMPLETION"})) == 2
+            assert any(row["topic"] == "story.completion.decided" and
+                       row["payload"]["decision"] == "COMPLETE" for row in log)
+            assert len(repo.many("receipts", {"work_id": work, "command_type": "STORY_COMPLETION"})) == (3 if rework_then_continue else 2)
             assert len(repo.many("receipts", {"work_id": work, "command_type": "P6_NEXT_PLAN_ACCEPT"})) == 1
         assert all(repo.one("call_attempts", {"attempt_id": attempt})["state"] == "UNKNOWN" for attempt in native_sent)
         if missing_first is True:

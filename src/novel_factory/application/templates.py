@@ -10,11 +10,13 @@ from uuid import UUID, uuid5
 
 from novel_factory.domain.errors import DomainError
 from novel_factory.domain.canonical import fingerprint
+from novel_factory.domain.temporal import point_key
+from novel_factory.domain.world import PREDICATES
 from novel_factory.contracts.registry import validate_contract
 
 GUARDED = {"TRANSFER_ITEM","DESTROY_ITEM","RESOURCE_TRANSFER","GUARD_LEAVE","PASS_CLEAR_ROUTE"}
-ALL_TEMPLATES = GUARDED | {"SET_RELATION","ADVANCE_SCOPE","REPAIR_EVENT","RECORD_COGNITION",
-                           "REGISTER_PROCESS","SCHEDULE_ADVANCE","JOINT_INTERACTION"}
+ALL_TEMPLATES = GUARDED | {"SET_RELATION","ADD_RELATION","END_RELATION","ADVANCE_SCOPE","REPAIR_EVENT","RECORD_COGNITION",
+                           "REGISTER_ENTITY","REGISTER_PROCESS","SCHEDULE_ADVANCE","JOINT_INTERACTION"}
 
 def _fail(message,code="HARD_RULE_VIOLATION"):
     raise DomainError(code,message)
@@ -51,6 +53,10 @@ def effects_footprint(effects):
         elif kind=="COGNITIVE_RECORD_ADD":
             reads.add("ENTITY:"+effect["actor_id"])
             writes.add("ENTITY:"+effect["actor_id"])
+        elif kind=="ENTITY_REGISTER":
+            key = "ENTITY:" + effect["entity"]["entity_id"]
+            reads.add(key)
+            writes.update((key, "SCOPE_REGISTRY:world"))
         else:_fail("Unregistered effect kind")
     return reads,writes
 
@@ -64,14 +70,30 @@ def build(template_id,args,snapshot,proposal_id):
     if template_id not in ALL_TEMPLATES:_fail("Template is not registered","UNPROVEN_FOOTPRINT")
     ns=UUID(proposal_id); effects=[]; read=set(); scopes=set(); extra_bumps=set(); advance_targets=None
     at=args.get("at",args.get("target"))
-    def relation(subject,predicate,value):
+    def relation(subject,predicate,value,operation="SET_RELATION"):
         _entity(snapshot,subject)
         if value["kind"]=="ENTITY":_entity(snapshot,value["entity_id"])
-        for old in _current_relations(snapshot,subject,predicate,at):
+        closing = [] if operation == "ADD_RELATION" else _current_relations(snapshot,subject,predicate,at)
+        if operation != "SET_RELATION":
+            if PREDICATES.get(predicate) != ("ENTITY", False) or value["kind"] != "ENTITY":
+                _fail("Requires a registered non-exclusive entity predicate", "INVALID_ARGUMENT")
+            if operation == "ADD_RELATION":
+                for old in snapshot["relations"]:
+                    if (old["plane"] == "WORLD" and old["subject_id"] == subject and old["predicate"] == predicate
+                            and old["object_value"] == value):
+                        end = old["valid_time"]["end"]
+                        if end is None or point_key(at) < point_key(end):
+                            _fail("Exact relationship already active or scheduled", "ALREADY_EXISTS")
+            else:
+                closing = [old for old in closing if old["object_value"] == value]
+                if not closing:
+                    _fail("Exact relationship is not active", "RESOURCE_CONFLICT")
+        for old in closing:
             effects.append({"kind":"RELATION_TRANSITION","effect_key":f"close:{len(effects)}","relation_id":old["relation_id"],"operation":"CLOSE",
                 "subject_id":subject,"predicate":predicate,"object_value":old["object_value"],"at":at,"expected_relation_version_id":old["relation_version_id"]})
-        effects.append({"kind":"RELATION_TRANSITION","effect_key":f"open:{len(effects)}","relation_id":str(uuid5(ns,f"relation:{len(effects)}")),
-            "operation":"OPEN","subject_id":subject,"predicate":predicate,"object_value":value,"at":at,"expected_relation_version_id":None})
+        if operation != "END_RELATION":
+            effects.append({"kind":"RELATION_TRANSITION","effect_key":f"open:{len(effects)}","relation_id":str(uuid5(ns,f"relation:{len(effects)}")),
+                "operation":"OPEN","subject_id":subject,"predicate":predicate,"object_value":value,"at":at,"expected_relation_version_id":None})
         scopes.add(subject)
     def ref(eid):return {"kind":"ENTITY","entity_id":eid}
     def set_entity_relation(subject,predicate,target):
@@ -103,8 +125,15 @@ def build(template_id,args,snapshot,proposal_id):
         for i,(account,quantity) in enumerate([(source,-amount),(target,amount)]):
             effects.append({"kind":"RESOURCE_DELTA","effect_key":f"resource:{i}","account_id":account,"resource_id":resource,"quantity":format(quantity,"f"),"unit":args["unit"]})
             scopes.add(account)
-    elif template_id=="SET_RELATION":
-        relation(args["subject_id"],args["predicate"],args["object_value"])
+    elif template_id in {"SET_RELATION", "ADD_RELATION", "END_RELATION"}:
+        relation(args["subject_id"],args["predicate"],args["object_value"],template_id)
+    elif template_id=="REGISTER_ENTITY":
+        entity = args["entity"]
+        if entity["entity_id"] in snapshot["entities"]:
+            _fail("Entity already exists", "ALREADY_EXISTS")
+        effects.append({"kind": "ENTITY_REGISTER", "effect_key": "register", "entity": entity,
+                        "source_ref": args["source_ref"]})
+        scopes.add(entity["entity_id"])
     elif template_id=="GUARD_LEAVE":
         guard,region=args["guard_id"],args["region_id"]
         _entity(snapshot,guard);_entity(snapshot,region)

@@ -14,7 +14,7 @@ from novel_factory.application.authorization import Principal
 from novel_factory.application.candidate_delivery import CandidateDelivery
 from novel_factory.application.kernel import require
 from novel_factory.application.narrative import NarrativeService
-from novel_factory.application.planning import PlanningService
+from novel_factory.application.planning import PlanningService, planning_condition_check
 from novel_factory.application.release import ReleaseService
 from novel_factory.application.runtime_tasks import RuntimeTaskService
 from novel_factory.application.scene_revision import editorial_blockers, revise_scene
@@ -22,7 +22,6 @@ from novel_factory.application.volume_successor import _selected
 from novel_factory.contracts.registry import validate_contract
 from novel_factory.domain.canonical import canonical_bytes, fingerprint, strict_json_loads
 from novel_factory.domain.errors import DomainError
-from novel_factory.domain.planning import condition_result
 from novel_factory.domain.temporal import point_key
 
 ROLES = {"draft": ("writer", "scene_draft"), "review": ("reviewer", "literary"),
@@ -109,7 +108,7 @@ def _dependencies(assumptions, plan_nodes, subjects, predicates):
 def _nodes(kernel, repo, wr, current_volume, current_plan, chapters, future, lookahead, subjects, predicates, *, rolling=False):
     work, nodes, used_scenes = wr["work_id"], {}, set()
     plan_nodes = {n["node_id"]: n for n in current_plan["nodes"]}
-    current_ref = _selected(repo, work, PlanningService.selection_key(current_volume))
+    current_ref = PlanningService(kernel).selected_plan(repo, wr, current_volume)
     for chapter in _list(chapters, 32, "A run contains 1..32 chapters", 1):
         _fields(chapter, "chapter_id scenes")
         chapter_id = validate_contract("UUID", chapter["chapter_id"])
@@ -259,8 +258,8 @@ def _register(kernel, gateway, owner, *, world_ref, series_id, volume_id, chapte
         require((head == wr or coverage_registration is not None)
                 and repo.one("budgets", {"work_id": work, "budget_id": budget_id}),
                 "VIEW_DENIED", "Current work head and a work-owned budget are required")
-        plan_ref = _selected(repo, work, PlanningService.selection_key(volume_id))
-        manifest = _selected(repo, work, "PLAN_MANIFEST:" + volume_id)
+        plan_ref = PlanningService(kernel).selected_plan(repo, wr, volume_id)
+        manifest = PlanningService(kernel).selected_manifest(repo, wr, volume_id)
         require(plan_ref and manifest, "STALE_PLAN", "The source volume requires an adopted fine outline")
         plan = kernel.artifact(repo, plan_ref, work, kind="PLAN_REVISION")["payload"]
         require(plan["input_world_ref"] == wr, "STALE_PLAN", "The source outline must match the fixed world")
@@ -456,7 +455,7 @@ def _enroll(kernel, repo, gateway, owner, board, identity, *, frozen_assignment=
     if stage == "plan":
         manifest_ref = node.get("manifest_ref", board["manifest_ref"])
         cut = {"plane": "PLAN", "plan_manifest_ref": manifest_ref}
-        require(_selected(repo, work, "PLAN_MANIFEST:" + board["volume_id"]) == manifest_ref,
+        require(PlanningService(kernel).selected_manifest(repo, wr, board["volume_id"]) == manifest_ref,
                 "STALE_PLAN", "Source plan changed before enrollment")
         contract = kernel.artifact(repo, node["contract_ref"], work, kind="VOLUME_CONTRACT")["payload"]
         refs = [manifest_ref, node["contract_ref"]]
@@ -472,7 +471,7 @@ def _enroll(kernel, repo, gateway, owner, board, identity, *, frozen_assignment=
         request = node["internal_case"] if stage == "internal_verification" else node["reassessment_request"]
         manifest_ref = board["manifest_ref"]
         if stage == "reassessment":
-            require(_selected(repo, work, "PLAN_MANIFEST:" + board["volume_id"]) == manifest_ref,
+            require(PlanningService(kernel).selected_manifest(repo, wr, board["volume_id"]) == manifest_ref,
                     "STALE_PLAN", "Diagnosis plan changed before enrollment")
             cut = {"plane": "PLAN", "plan_manifest_ref": manifest_ref}
         materials = [request["source_draft_ref"], request["report_ref"]]
@@ -879,14 +878,16 @@ def _revalidate(kernel, repo, board, node, settlement):
         return None
     wr = snapshot["request"]["world_ref"]
     revision = kernel.revision(repo, wr)
-    plan_ref = _selected(repo, wr["work_id"], PlanningService.selection_key(board["volume_id"]))
+    plan_ref = PlanningService(kernel).selected_plan(repo, wr, board["volume_id"])
     plan = kernel.artifact(repo, plan_ref, wr["work_id"], kind="PLAN_REVISION")["payload"]
     require(plan["input_world_ref"]["branch_id"] == wr["branch_id"], "STALE_PLAN", "Source plan branch changed")
     hashes = {n["node_id"]: fingerprint(n) for n in plan["nodes"]}
     verdicts = []
+    evaluate = planning_condition_check(repo, revision, (dep["condition"] for dep in node["dependencies"]
+                                        if dep["kind"] == "WORLD_FACT"))
     for dep in node["dependencies"]:
         if dep["kind"] == "WORLD_FACT":
-            verdicts.append(condition_result(dep["condition"], revision["snapshot"], revision["selection"]))
+            verdicts.append(evaluate(dep["condition"]))
         else:
             verdicts.append("SATISFIED" if hashes.get(dep["node_id"]) == dep["node_hash"] else "BROKEN")
     return {"state": "READY_FOR_ADOPTION" if all(v == "SATISFIED" for v in verdicts) else "REPLAN_REQUIRED",
@@ -955,12 +956,12 @@ def revise_window(kernel, owner, *, world_ref, candidate_id, expected_candidate_
         quality = board.get("production_mode") == "quality"
         if not quality:
             require(len(history) < 2, "CAPACITY_LIMIT", "The run allows two explicit local revisions per candidate")
-        plan_ref = _selected(repo, work, PlanningService.selection_key(board["volume_id"]))
+        plan_ref = PlanningService(kernel).selected_plan(repo, world_ref, board["volume_id"])
         plan = kernel.artifact(repo, plan_ref, work, kind="PLAN_REVISION")["payload"]
         replacement = {k: node[k] for k in ("stage", "volume_id", "distance", "contract_ref")}
         replacement.update(state="PENDING", dependencies=_dependencies(assumptions, {n["node_id"]: n for n in plan["nodes"]},
                                   board["subject_ids"], board["predicates"]),
-                           world_ref=world_ref, manifest_ref=_selected(repo, work, "PLAN_MANIFEST:" + board["volume_id"]),
+                           world_ref=world_ref, manifest_ref=PlanningService(kernel).selected_manifest(repo, world_ref, board["volume_id"]),
                            history=[*history, {k: v for k, v in node.items() if k != "history"}])
         verdict = _revalidate(kernel, repo, board, replacement, settlement)
         require(verdict and verdict["state"] == "READY_FOR_ADOPTION", "STALE_PLAN",

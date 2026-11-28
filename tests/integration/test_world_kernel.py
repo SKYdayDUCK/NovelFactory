@@ -22,6 +22,33 @@ def test_bootstrap_repeatable_and_world_scoped(kernel_env):
     assert a["ids"]["sword"]!=b["ids"]["sword"]
     with pytest.raises(DomainError):k.bootstrap_work("duplicate",a["genesis"],work_id=a["world_ref"]["work_id"])
 
+
+def test_register_new_entity_with_source_preserves_earlier_world(kernel_env):
+    kernel = kernel_env["kernel"]
+    fixture = load_fixture(kernel)
+    owner, base = fixture["principal"], fixture["world_ref"]
+    source = kernel.put_artifact(owner, base["work_id"], "桥上的新木楔。".encode("utf-8"), "TEXT")
+    entity_id = str(uuid4())
+    args = {"entity": {"entity_id": entity_id, "entity_kind": "ITEM", "name": "木楔"},
+            "source_ref": source, "at": point(10)}
+    registration = run_command(kernel, owner, base, "REGISTER_ENTITY", args)
+    assert kernel.accept(owner, registration["request"]) == registration["receipt"]
+    assert entity_id not in current(kernel, base)["snapshot"]["entities"]
+    revision = current(kernel, registration["world_ref"])
+    assert revision["snapshot"]["entities"][entity_id]["created_at"] == point(10)
+    assert state_at(revision["snapshot"], entity_id, "lifecycle", point(9))["data"] is None
+    assert state_at(revision["snapshot"], entity_id, "lifecycle", point(10))["data"]["value"] == "ACTIVE"
+    holder = fixture["ids"]["protagonist"]
+    assigned = run_command(kernel, owner, registration["world_ref"], "SET_RELATION", {
+        "subject_id": entity_id, "predicate": "possessed_by", "object_value": entity_value(holder), "at": point(11),
+    })
+    replayed = current(kernel, assigned["world_ref"])["snapshot"]
+    assert state_at(replayed, entity_id, "possessed_by", point(11))["data"] == entity_value(holder)
+    with pytest.raises(DomainError) as duplicate:
+        run_command(kernel, owner, assigned["world_ref"], "REGISTER_ENTITY", {**args, "at": point(12)})
+    assert duplicate.value.code == "ALREADY_EXISTS"
+
+
 def test_r1_sword_history_owner_holder_destroyed_and_belief(kernel_env):
     k=kernel_env["kernel"];f=seed_sword_history(k,load_fixture(k));s=current(k,f["world_ref"])["snapshot"];ids=f["ids"]
     for day,owner,holder in [(5,"smith","smith"),(15,"protagonist","protagonist"),(25,"protagonist","friend"),(35,"protagonist","rival")]:

@@ -45,6 +45,20 @@ def test_unknown_value_is_not_a_failed_prerequisite():
     assert condition_result(condition, snapshot, {}) == "UNRESOLVED"
 
 
+def test_future_ledger_entry_does_not_supply_past_resource_evidence():
+    fixture = fixture_definition("white_bridge")
+    snapshot = replay({**fixture["genesis"], "relations": [], "resources": []}, [])
+    account, resource = fixture["ids"]["warehouse"], fixture["ids"]["grain"]
+    condition = {"kind": "RESOURCE_AT_LEAST", "account_id": account, "resource_id": resource,
+                 "quantity": "1", "unit": "bag", "at": point(10)}
+    coverage = {account: point(40), resource: point(40)}
+    assert condition_result(condition, snapshot, {}, frontiers=coverage) == "UNRESOLVED"
+    snapshot["resource_history"].append({"account_id": account, "resource_id": resource, "unit": "bag",
+                                         "quantity": "3", "at": point(30), "event_ref": None})
+    assert condition_result(condition, snapshot, {}, frontiers=coverage) == "UNRESOLVED"
+    assert condition_result({**condition, "at": point(30)}, snapshot, {}, frontiers=coverage) == "SATISFIED"
+
+
 def test_hard_cycles_and_unrelated_replacements_rejected():
     nodes = [node(str(uuid4())) for _ in range(2)]
     plan = {"nodes": nodes, "published_prefix_node_ids": [], "decision": {"considered_options": [{"option_id": str(uuid4()), "disposition": "SELECTED"}]},

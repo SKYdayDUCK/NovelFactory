@@ -1,0 +1,2157 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>作者工作台</title>
+  <link rel="stylesheet" href="/author/assets/world_visual.css" />
+  <link rel="stylesheet" href="/author/assets/author_shell.css" />
+  <script src="/author/assets/world_visual.js" defer></script>
+  <script src="/author/assets/author_shell.js" defer></script>
+  <style>
+    :root {
+      color-scheme: dark;
+      font:
+        16px/1.65 "Microsoft YaHei",
+        sans-serif;
+      background: #0b1820;
+      color: #d7e9e6;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    body {
+      max-width: 74rem;
+      margin: auto;
+      padding: clamp(1rem, 4vw, 4rem);
+    }
+    header,
+    .bar {
+      display: flex;
+      gap: 0.8rem;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    header {
+      justify-content: space-between;
+      border-bottom: 1px solid #386068;
+    }
+    h1,
+    h2,
+    p {
+      margin: 0.4rem 0;
+    }
+    small,
+    label {
+      color: #aec6c7;
+    }
+    section {
+      margin: 1.2rem 0;
+      padding: clamp(1rem, 3vw, 2rem);
+      background: #152832;
+      border: 1px solid #34545c;
+      border-radius: 1rem;
+    }
+    input,
+    select,
+    textarea,
+    button {
+      font: inherit;
+      color: inherit;
+      background: #10202a;
+      border: 1px solid #55727a;
+      border-radius: 0.45rem;
+      padding: 0.35rem 0.65rem;
+    }
+    input {
+      max-width: 100%;
+    }
+    button {
+      cursor: pointer;
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+    button.primary {
+      background: #8be2bf;
+      color: #0c2720;
+    }
+    button[aria-pressed="true"],
+    button[aria-current="true"] {
+      background: #234748;
+      border-color: #8be2bf;
+    }
+    textarea {
+      display: block;
+      width: 100%;
+      min-height: 12rem;
+      margin: 0.6rem 0;
+      resize: vertical;
+    }
+    pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      font: inherit;
+    }
+    output {
+      color: #efcd8e;
+    }
+    details {
+      margin-top: 1rem;
+    }
+    nav,
+    #scene-list {
+      margin: 1rem 0;
+    }
+    #scene-list {
+      max-height: min(26rem, 55vh);
+      overflow-y: auto;
+      padding: 2px;
+    }
+    .scene-group h3 {
+      margin: 0.55rem 0;
+      font-size: 1rem;
+    }
+    .scene-group ul {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+    .scene-group li {
+      margin: 0.35rem 0;
+    }
+    .scene-group button {
+      width: 100%;
+      text-align: left;
+      overflow-wrap: anywhere;
+    }
+    #placement {
+      margin: 0.75rem 0;
+      border: 1px solid #34545c;
+      border-radius: 0.45rem;
+    }
+    #placement input[type="number"] {
+      width: 6rem;
+    }
+    #buffer,
+    .paragraph-preview {
+      border-left: 3px solid #dbb575;
+      padding: 0.7rem;
+    }
+    #annotations {
+      margin-top: 1.4rem;
+      padding-top: 1rem;
+      border-top: 1px solid #34545c;
+    }
+    #annotations h3 {
+      margin: 0;
+    }
+    #annotation-list {
+      list-style: none;
+      padding: 0;
+    }
+    #annotation-list > li {
+      padding: 0.75rem 0;
+      border-bottom: 1px solid #34545c;
+    }
+    #annotation-list pre,
+    .paragraph-preview pre {
+      margin: 0.4rem 0;
+    }
+    #annotation-paragraph {
+      width: 100%;
+    }
+    #annotation-add textarea {
+      min-height: 5rem;
+    }
+    #activity {
+      position: fixed;
+      z-index: 2;
+      right: 1rem;
+      bottom: 1rem;
+      width: max-content;
+      max-width: calc(100% - 2rem);
+      padding: 0.5rem;
+      background: #152832;
+      border: 1px solid #55727a;
+      border-radius: 0.7rem;
+      box-shadow: 0 0.4rem 1.5rem #0005;
+      font-size: 0.875rem;
+    }
+    #activity.expanded {
+      width: 24rem;
+    }
+    #activity-body {
+      padding: 0 0.35rem;
+    }
+    #activity-drag {
+      display: inline-block;
+      padding: 0.3rem;
+      color: #aec6c7;
+      cursor: grab;
+      touch-action: none;
+      user-select: none;
+    }
+    #activity-drag:active {
+      cursor: grabbing;
+    }
+    #activity-status:empty {
+      display: none;
+    }
+    #activity-list {
+      max-height: min(18rem, 44vh);
+      margin: 0.4rem 0 0;
+      padding: 0;
+      overflow: auto;
+      list-style: none;
+      overflow-wrap: anywhere;
+    }
+    #activity-list li {
+      padding: 0.45rem 0;
+      border-top: 1px solid #34545c;
+    }
+    #activity-list small {
+      display: block;
+    }
+    #history-list,
+    #world-query-list,
+    #workflow-tasks {
+      margin: 0.75rem 0;
+      padding: 0;
+      list-style: none;
+      overflow-wrap: anywhere;
+    }
+    #history-list > li,
+    #world-query-list > li,
+    #workflow-tasks > li {
+      padding: 0.8rem 0;
+      border-top: 1px solid #34545c;
+    }
+    #history-list h3,
+    #world-query-list h4 {
+      margin: 0;
+      font-size: 1rem;
+    }
+    .history-reason {
+      white-space: pre-wrap;
+    }
+    #world-lookup form {
+      margin: 0.75rem 0;
+    }
+    #world-lookup select {
+      max-width: 100%;
+    }
+    #world-subject {
+      max-width: min(28rem, 100%);
+    }
+    #world-visual:fullscreen {
+      overflow: auto;
+      padding: clamp(1rem, 3vw, 2rem);
+      background: #10202a;
+    }
+    #world-visual-fullscreen {
+      margin: 0.45rem 0;
+    }
+    .history-evidence {
+      margin-top: 0.5rem;
+    }
+    .history-evidence summary {
+      cursor: pointer;
+    }
+    .history-evidence p:empty {
+      margin: 0;
+    }
+    .history-evidence pre {
+      max-height: min(28rem, 55vh);
+      overflow: auto;
+      padding: 0.65rem;
+      background: #10202a;
+      border: 1px solid #34545c;
+      border-radius: 0.45rem;
+    }
+    .evidence-manuscript {
+      line-height: 1.85;
+    }
+    .evidence-directory {
+      padding-left: 1.6rem;
+    }
+    .evidence-directory > li {
+      margin: 0.35rem 0;
+    }
+    #workflow-counts > div {
+      padding: 0.4rem 0.65rem;
+      background: #10202a;
+      border: 1px solid #34545c;
+      border-radius: 0.45rem;
+    }
+    #workflow-counts dd {
+      margin: 0;
+      font-weight: bold;
+    }
+    #workflow-tasks small {
+      display: block;
+    }
+    #annotation-anchor:focus,
+    button:focus-visible,
+    select:focus-visible,
+    input:focus-visible,
+    textarea:focus-visible,
+    .history-evidence summary:focus-visible,
+    .history-evidence pre:focus-visible {
+      outline: 2px solid #91efd2;
+    }
+  </style>
+  <header>
+    <h1>作者工作台</h1>
+    <small id="version">未连接作品</small>
+  </header>
+  <section id="login">
+    <h2>打开作品</h2>
+    <div class="bar">
+      <label>作品 ID <input id="work" /></label
+      ><label>分支 ID <input id="branch" /></label
+      ><label
+        >访问凭据 <input type="password" id="token" autocomplete="off" /></label
+      ><button id="connect">连接</button>
+    </div>
+  </section>
+  <output id="message" role="status" aria-atomic="true"></output>
+  <nav id="desk-nav" aria-label="工作台栏目" hidden>
+    <button id="world-tab" aria-pressed="true">世界观草稿</button>
+    <button id="scene-tab" aria-pressed="false">章节与场景</button>
+    <button id="history-tab" aria-pressed="false">创作日志</button>
+    <button id="world-lookup-tab" aria-pressed="false" hidden>世界查阅</button>
+    <button id="workflow-tab" aria-pressed="false">制作状态</button>
+  </nav>
+  <section id="workflow-pane" aria-labelledby="workflow-title" hidden>
+    <div class="bar">
+      <h2 id="workflow-title" tabindex="-1">制作状态</h2>
+      <button id="workflow-refresh" type="button">刷新状态</button>
+    </div>
+    <output id="workflow-message" role="status" aria-atomic="true"></output>
+    <div id="workflow-info" hidden>
+      <div class="bar"><strong id="workflow-state"></strong><small id="workflow-last-success"></small></div>
+      <dl class="bar" id="workflow-counts" aria-label="任务计数"></dl>
+      <p id="workflow-approvals"></p>
+      <p id="workflow-blockers" hidden></p>
+      <h3>最近任务</h3>
+      <p id="workflow-truncated" hidden></p>
+      <p id="workflow-empty" hidden>当前没有任务记录。</p>
+      <ol id="workflow-tasks" aria-label="最近任务"></ol>
+    </div>
+    <details id="workflow-recovery">
+      <summary>恢复本分支的制作任务</summary>
+      <form class="bar" id="workflow-recovery-form">
+        <label>恢复授权 <input id="workflow-recovery-token" type="password" autocomplete="off" required /></label>
+        <button type="submit" id="workflow-recovery-submit">扫描并恢复</button>
+      </form>
+      <output id="workflow-recovery-result" role="status"></output>
+    </details>
+  </section>
+  <section id="production-history" aria-labelledby="history-title" hidden>
+    <div class="bar">
+      <h2 id="history-title" tabindex="-1">创作日志</h2>
+      <button id="history-refresh">刷新最新记录</button>
+    </div>
+    <p><small>系统根据当前分支已提交的创作记录自动更新。</small></p>
+    <output id="history-status" role="status" aria-atomic="true"></output>
+    <ol id="history-list" aria-label="创作记录"></ol>
+    <div class="bar" id="history-pages" hidden>
+      <button id="history-previous">上一页</button>
+      <span id="history-page-number"></span>
+      <button id="history-next">下一页</button>
+    </div>
+  </section>
+  <section id="world-lookup" aria-labelledby="world-lookup-title" hidden>
+    <h2 id="world-lookup-title" tabindex="-1">世界查阅</h2>
+    <div class="bar" id="world-pin" hidden>
+      <small id="world-pin-revision"></small>
+      <button id="world-return-current" type="button">返回当前世界</button>
+    </div>
+    <form class="bar" id="world-subject-search">
+      <label>实体名称或 ID <input id="world-search" type="search" maxlength="120" /></label>
+      <button id="world-search-submit" type="submit">查找实体</button>
+    </form>
+    <output id="world-subject-status" role="status"></output>
+    <form class="bar" id="world-query-form">
+      <label id="world-subject-label">实体 <select id="world-subject" required disabled></select></label>
+      <label id="world-actor-label" hidden>角色 ID
+        <input id="world-actor-id" required disabled pattern="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}" />
+      </label>
+      <label id="world-mode-label" hidden>查询方式
+        <select id="world-query-mode">
+          <option value="timeline">事实与状态</option>
+          <option id="world-relations-option" value="relations" hidden>实体关系（单一时点）</option>
+          <option id="world-belief-option" value="belief" hidden>角色认知</option>
+        </select>
+      </label>
+      <label id="world-predicate-label" hidden>关系
+        <select id="world-predicate"></select>
+      </label>
+      <label>时间范围
+        <select id="world-time-mode">
+          <option value="point">单一时点</option>
+          <option value="interval">时间区间</option>
+        </select>
+      </label>
+      <label><span id="world-tick-label">故事刻度（tick）</span> <input id="world-tick" type="number" min="-9007199254740991" max="9007199254740991" step="1" value="0" required /></label>
+      <label><span id="world-phase-label">阶段（phase）</span> <input id="world-phase" type="number" min="0" max="2147483647" step="1" value="0" required /></label>
+      <div class="bar" id="world-end-time" hidden>
+        <label>终点刻度（tick） <input id="world-end-tick" type="number" min="-9007199254740991" max="9007199254740991" step="1" required disabled /></label>
+        <label>终点阶段（phase） <input id="world-end-phase" type="number" min="0" max="2147483647" step="1" value="0" required disabled /></label>
+      </div>
+      <button class="primary" id="world-query-submit" type="submit" disabled>查询</button>
+    </form>
+    <output id="world-query-status" role="status"></output>
+    <div id="world-query-results" hidden>
+      <h3 id="world-query-title" tabindex="-1"></h3>
+      <p><small id="world-query-context"></small></p>
+      <div class="bar" role="group" aria-label="结果显示方式">
+        <button id="world-view-visual" type="button" aria-pressed="false">图形</button>
+        <button id="world-view-text" type="button" aria-pressed="true">文字</button>
+      </div>
+      <output id="world-visual-status" role="status"></output>
+      <div id="world-visual" role="region" aria-label="世界查询图形" hidden>
+        <button id="world-visual-fullscreen" type="button" hidden>全屏</button>
+        <div id="world-visual-canvas"></div>
+      </div>
+      <ol id="world-query-list" aria-labelledby="world-query-title"></ol>
+      <div class="bar" id="world-query-pages" hidden>
+        <button id="world-query-previous" type="button">上一页</button>
+        <span id="world-query-page-number"></span>
+        <button id="world-query-next" type="button">下一页</button>
+      </div>
+    </div>
+  </section>
+  <section id="scene-index" aria-labelledby="scene-index-title" hidden>
+    <div class="bar">
+      <h2 id="scene-index-title" tabindex="-1">章节与场景</h2>
+      <button class="primary" id="new-scene" hidden>新建场景</button>
+    </div>
+    <p id="scene-empty" hidden>当前分支还没有场景草稿。</p>
+    <div id="scene-list"></div>
+    <div class="bar" id="scene-pages" hidden>
+      <button id="previous-page">上一页</button>
+      <span id="page-number"></span>
+      <button id="next-page">下一页</button>
+    </div>
+  </section>
+  <section id="sheet" aria-labelledby="draft-title" hidden>
+    <h2 id="draft-title" tabindex="-1">世界观草稿</h2>
+    <p id="scene-location" hidden></p>
+    <div class="bar">
+      <label
+        >查阅条目
+        <select id="field"></select></label
+      ><button id="previous">上一个版本</button
+      ><button id="latest">查看最新版</button>
+    </div>
+    <div class="paragraph-preview" id="annotation-anchor" tabindex="-1" hidden>
+      <p id="annotation-anchor-label"></p>
+      <pre id="annotation-anchor-text"></pre>
+    </div>
+    <pre id="reading"></pre>
+    <p id="review"></p>
+    <small id="source"></small>
+    <p id="world-warning" hidden>
+      <span id="world-history"></span>
+      <label
+        ><input type="checkbox" id="world-ok" /> 我已对照两个世界版本</label
+      >
+    </p>
+    <details id="editing">
+      <summary>直接修改并提交</summary>
+      <fieldset id="placement" hidden>
+        <legend>位置与标题</legend>
+        <div class="bar">
+          <label>卷号 <input id="volume" type="number" min="1" max="99999" required /></label>
+          <label>章号 <input id="chapter" type="number" min="1" max="99999" required /></label>
+          <label>场景序号 <input id="position" type="number" min="1" max="99999" required /></label>
+          <label>标题 <input id="scene-title" required /></label>
+        </div>
+      </fieldset>
+      <label><span id="body-label">新内容</span><textarea id="body"></textarea></label>
+      <label id="scene-note-label" hidden>编辑纠错<textarea id="scene-note"></textarea></label>
+      <label>修改原因 <input id="reason" maxlength="1000" /></label>
+      <button class="primary" id="submit">提交修订</button>
+    </details>
+    <div id="buffer" hidden>
+      <p id="buffer-label">源版本已变化。你的改稿仍在下方，可与最新原文对照。</p>
+      <pre id="mine"></pre>
+      <button id="rebase">以最新版为基础继续编辑</button>
+    </div>
+    <div id="annotations" aria-labelledby="annotation-title" hidden>
+      <h3 id="annotation-title" tabindex="-1">段落批注</h3>
+      <p id="annotation-empty" hidden>此版本还没有段落批注。</p>
+      <ul id="annotation-list"></ul>
+      <form id="annotation-resolve" hidden>
+        <p id="annotation-resolve-target"></p>
+        <label>处理说明 <input id="annotation-reason" required maxlength="1000" /></label>
+        <button class="primary" id="annotation-confirm">确认解决</button>
+        <button type="button" id="annotation-cancel">取消</button>
+      </form>
+      <p id="annotation-no-prose" hidden>保存场景正文后可以添加段落批注。</p>
+      <form id="annotation-add" hidden>
+        <label>选择段落
+          <select id="annotation-paragraph" required></select>
+        </label>
+        <div class="paragraph-preview" id="annotation-preview" hidden>
+          <pre id="annotation-preview-text"></pre>
+        </div>
+        <label>批注内容<textarea id="annotation-message" required></textarea></label>
+        <button class="primary" id="annotation-submit">添加批注</button>
+      </form>
+    </div>
+  </section>
+  <aside id="activity" aria-label="主创 MCP 活动" hidden>
+    <div class="bar">
+      <span id="activity-drag" title="拖动活动窗口" aria-hidden="true">⋮⋮</span>
+      <button id="activity-toggle" type="button" aria-expanded="false" aria-controls="activity-body">
+        主创 MCP 活动
+      </button>
+    </div>
+    <div id="activity-body" hidden>
+      <p id="activity-status" role="status"></p>
+      <small id="activity-last-success" hidden></small>
+      <ul id="activity-list" aria-label="最近的 MCP 工具调用"></ul>
+    </div>
+  </aside>
+  <script>
+    "use strict";
+    const el = (id) => document.getElementById(id);
+    const worldFields = {
+      premise: "作品与核心问题",
+      geography: "地理与历法",
+      history: "历史",
+      factions: "势力与人物",
+      cultivation: "修炼法则",
+      belief: "人物所知与读者披露",
+      outline: "首卷规划",
+      scene_text: "试写正文",
+      editor_note: "编辑纠错",
+      resource_plan: "资源收支",
+    };
+    const sceneFields = {
+      scene_text: "场景正文",
+      editor_note: "编辑纠错",
+    };
+    const placementInputs = {
+      volume: "volume",
+      chapter: "chapter",
+      position: "position",
+      title: "scene-title",
+    };
+    const roleLabels = { author_agent: "主创 Agent", human_editor: "人工编辑" };
+    const anchorLabels = {
+      CURRENT: "原段落仍在此版本",
+      MOVED: "原段落已移动",
+      MISSING: "此版本找不到原段落",
+      AMBIGUOUS: "无法唯一定位原段落",
+    };
+    const annotationErrors = {
+      INVALID_ANNOTATION_ANCHOR: "该段落无法添加批注，请查看最新版正文。",
+      ANNOTATION_LIMIT: "本场景已达到 100 条批注的上限。",
+      ANNOTATION_RESOLVED: "这条批注已解决，请查看最新版。",
+      ANNOTATION_NOT_FOUND: "此版本找不到这条批注，请查看最新版。",
+    };
+    const activityToolLabels = {
+      nf_world_draft_read: "读取世界观草稿",
+      nf_world_draft_submit: "提交世界观草稿",
+      nf_scene_draft_list: "读取场景目录",
+      nf_scene_draft_read: "读取场景草稿",
+      nf_scene_draft_submit: "提交场景修订",
+    };
+    const activityStateLabels = {
+      STARTED: "已发起，尚无完成记录",
+      OK: "已完成",
+      ERROR: "失败",
+      UNCONFIRMED: "结果待确认",
+    };
+    const reviewStateLabels = {
+      AWAITING_EXTERNAL_REVIEWS: "等待外部审读",
+      READING: "正在审读",
+      ASSESSED: "已完成评估",
+      BLOCKED: "审读受阻",
+    };
+    const worldPredicates = {
+      possessed_by: "占有者",
+      legal_owner: "所有者",
+      custody: "保管者",
+      located_in: "位于",
+      contains: "包含",
+      member_of: "隶属于",
+      controlled_by: "受控于",
+      blocked_by: "受阻于",
+      allied_with: "结盟",
+      opposes: "对立",
+      trusts: "信任",
+      mentored_by: "师承",
+      partner_of: "伴侣",
+      about: "涉及",
+      reported_by: "由此人或势力传述",
+      governed_by: "受此设定约束",
+    };
+    const coverageLabels = { COMPLETE: "覆盖完整", PARTIAL: "覆盖不完整", UNDECLARED: "覆盖范围未声明" };
+    const worldEntryLabels = { FACT: "已接受事件", STATE_ASSERTION: "状态断言", OBSERVATION: "角色认知", INTENT: "角色私下决定" };
+    const cognitionLabels = { OBSERVED: "角色亲见或亲历", HEARD: "角色听闻", INFERRED: "角色推断", DECIDED: "角色作出决定" };
+    const workflowLabels = {
+      IDLE: "暂无待处理任务", READY: "待运行", RUNNING: "运行中", WAITING: "等待中",
+      PROCESSING_RESULTS: "处理结果中", NEEDS_ATTENTION: "需要处理", BLOCKED: "受阻",
+      RESULT_STORED: "结果已存档", VALIDATING: "校验中", WAITING_REVIEW: "待审核",
+      PAUSED: "已暂停", FAILED: "失败", STALE: "已过期", ACCEPTED: "已接受", CANCELLED: "已取消",
+    };
+    const workflowBlockerLabels = {
+      RUNTIME_CAPACITY_LIMIT: "等待运行配额", DEPENDENCY_WAIT: "等待前置任务",
+      AUTHOR_DECISION_REQUIRED: "等待作者决定", REVIEW_REQUIRED: "等待审核",
+      WAIT_DEADLINE: "等待指定时间", PREREQUISITE_CLOSED: "前置任务已关闭",
+      DEADLINE_EXCEEDED: "已超过期限", CALL_RECONCILIATION_REQUIRED: "需要核对调用账务",
+      UNSPECIFIED: "原因未记录",
+    };
+    const workflowStageLabels = {
+      draft: "起草", epistemic: "核对角色认知", facts: "核对世界事实", review: "审阅", plan: "规划",
+      reassessment: "重新评估", internal_verification: "内部验证", book_review: "全书审读",
+      frozen_editing: "定稿编辑", editorial: "编辑处理",
+    };
+    const manuscriptLabels = { NARRATIVE_DRAFT: "草稿", NARRATIVE_ACCEPTANCE: "已采纳正文", RELEASE_RECORD: "定稿正文" };
+    const activityDate = new Intl.DateTimeFormat("zh-CN", {
+      month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
+      hourCycle: "h23",
+    });
+    const historyDate = new Intl.DateTimeFormat("zh-CN", {
+      year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
+      hourCycle: "h23",
+    });
+    const activityCard = el("activity");
+    const activityBody = el("activity-body");
+    const activityHandle = el("activity-drag");
+    let activityTimer, activityRequest, activityDrag;
+    let deskPanel = "draft",
+      worldAccess = {},
+      worldPinnedRef,
+      worldSubjects,
+      worldResult,
+      worldVisual,
+      worldDrawnResult,
+      worldDisplay = "visual",
+      historyTrail = [null],
+      historyPage,
+      historyTimer,
+      historyRequest,
+      workflowTimer,
+      workflowRequest,
+      workflowSnapshot;
+    const pageSize = 50;
+    const params = new URLSearchParams(location.search);
+    const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    el("work").value = params.get("work") || "";
+    el("branch").value = params.get("branch") || "";
+    let kind = "world-draft",
+      worldField = Object.keys(worldFields)[0],
+      sceneId,
+      view,
+      endpoint,
+      credential,
+      pending,
+      conflict = false,
+      resolving,
+      busy = false,
+      focusTarget,
+      cursorTrail = [null],
+      scenePage;
+    const renderValue = (v) =>
+      typeof v === "string" ? v : v == null ? "" : JSON.stringify(v, null, 2);
+    const editorValue = (value) => renderValue(value).replace(/\r\n?/g, "\n");
+    const titleInputValue = (title) => (title ?? "").replace(/[\r\n]/g, "");
+    const inScenes = () => kind === "scene-draft";
+    const locationLabel = ({ volume, chapter, position }) =>
+      `第 ${volume} 卷 · 第 ${chapter} 章 · 场景 ${position}`;
+    const paragraphLabel = (index) => `第 ${index + 1} 段`;
+    const paragraphs = () => view.paragraphs ?? [];
+    const annotations = () => view.annotations ?? [];
+    const currentDraft = () =>
+      view.revision_ref?.artifact_revision_id === view.current_ref?.artifact_revision_id;
+    const editableDraft = () => currentDraft() && view.can_submit && !conflict;
+
+    function status(text) {
+      el("message").textContent = text;
+    }
+    function drawReading() {
+      const d = view.draft;
+      const key = el("field").value;
+      const value = renderValue(d?.fields[key]);
+      el("annotation-anchor").hidden = true;
+      el("reading").textContent = value || "本条目尚未填写";
+      const source = d?.field_sources?.[key];
+      el("source").textContent = d
+        ? (source
+            ? "本条目由" +
+              (roleLabels[source.role] ?? source.role) +
+              "在第 " +
+              source.revision_number +
+              " 版修改。 "
+            : "") +
+          "本次修订说明为「" + d.reason + "」。"
+        : "";
+    }
+
+    function previewText(paragraph) {
+      const chars = [...paragraph.trim().replace(/\s+/g, " ")];
+      return chars.length <= 45 ? chars.join("") : `${chars.slice(0, 45).join("")}…`;
+    }
+
+    function focusParagraph(index) {
+      el("field").value = "scene_text";
+      drawReading();
+      if (paragraphs()[index] === undefined) return;
+      el("annotation-anchor-label").textContent = paragraphLabel(index);
+      el("annotation-anchor-text").textContent = paragraphs()[index];
+      el("annotation-anchor").hidden = false;
+      focusTarget = el("annotation-anchor");
+    }
+
+    function drawAnnotationPreview() {
+      const selected = el("annotation-paragraph").value;
+      el("annotation-preview").hidden = selected === "";
+      el("annotation-preview-text").textContent = selected === "" ? "" : paragraphs()[Number(selected)];
+    }
+
+    function drawAnnotationResolution() {
+      el("annotation-resolve").hidden = !resolving;
+      if (!resolving) return;
+      const annotation = annotations().find((item) => item.annotation_id === resolving.annotation_id);
+      const available = annotation?.status === "OPEN";
+      const label = available ? "确认解决这条批注" : "这条批注在此版本已无法解决";
+      el("annotation-resolve-target").textContent = `${label} · ${previewText(resolving.message)}`;
+      el("annotation-confirm").disabled = !available || !editableDraft();
+    }
+
+    function drawAnnotations() {
+      const items = annotations();
+      const editable = editableDraft();
+      const canAdd = editable && paragraphs().length > 0;
+      el("annotations").hidden = false;
+      el("annotation-empty").hidden = items.length > 0;
+      el("annotation-no-prose").hidden = !editable || canAdd;
+      el("annotation-add").hidden = !canAdd && !el("annotation-message").value;
+      el("annotation-submit").disabled = !canAdd;
+      el("annotation-paragraph").replaceChildren(
+        new Option("请选择保存的正文段落", ""),
+        ...paragraphs().map((paragraph, index) =>
+          new Option(`${paragraphLabel(index)} · ${previewText(paragraph)}`, index),
+        ),
+      );
+      el("annotation-paragraph").disabled = !canAdd;
+      drawAnnotationPreview();
+      drawAnnotationResolution();
+      const list = document.createDocumentFragment();
+      for (const annotation of items) {
+        const { anchor, anchor_status, current_paragraph, resolution } = annotation;
+        const item = document.createElement("li");
+        const metadata = document.createElement("small");
+        const state = annotation.status === "OPEN" ? "待处理" : "已解决";
+        const location = current_paragraph == null ? "" : ` · ${paragraphLabel(current_paragraph)}`;
+        metadata.textContent = `${state} · ${roleLabels[annotation.created_role]} · ${anchorLabels[anchor_status]}${location}`;
+        const message = document.createElement("pre");
+        message.textContent = annotation.message;
+        const excerpt = document.createElement("pre");
+        excerpt.textContent = `原${paragraphLabel(anchor.paragraph)} · ${anchor.excerpt}`;
+        const controls = document.createElement("div");
+        controls.className = "bar";
+        const original = document.createElement("button");
+        original.type = "button";
+        original.disabled = Boolean(conflict);
+        original.textContent = "查看原段落";
+        original.onclick = () => run(async () => {
+          if (anchor.revision_ref.artifact_revision_id === view.revision_ref.artifact_revision_id) {
+            focusParagraph(anchor.paragraph);
+          } else {
+            await navigate(anchor.revision_ref, anchor.paragraph);
+          }
+        });
+        controls.append(original);
+        if (editable && annotation.status === "OPEN") {
+          const resolve = document.createElement("button");
+          resolve.type = "button";
+          resolve.textContent = "解决批注";
+          resolve.onclick = () => {
+            if (resolving?.annotation_id !== annotation.annotation_id) {
+              if (el("annotation-reason").value && !confirm("放弃尚未提交的处理说明？")) return;
+              resolving = annotation;
+              el("annotation-reason").value = "";
+            }
+            drawAnnotationResolution();
+            el("annotation-reason").focus();
+          };
+          controls.append(resolve);
+        }
+        item.append(metadata, message, excerpt, controls);
+        if (resolution) {
+          const detail = document.createElement("pre");
+          detail.textContent = `${roleLabels[resolution.role]}的处理说明 · ${resolution.reason}`;
+          item.append(detail);
+        }
+        list.append(item);
+      }
+      el("annotation-list").replaceChildren(list);
+    }
+
+    function drawPanels() {
+      const showingDraft = deskPanel === "draft";
+      el("world-tab").setAttribute("aria-pressed", String(showingDraft && !inScenes()));
+      el("scene-tab").setAttribute("aria-pressed", String(showingDraft && inScenes()));
+      el("history-tab").setAttribute("aria-pressed", String(deskPanel === "history"));
+      el("world-lookup-tab").setAttribute("aria-pressed", String(deskPanel === "world"));
+      el("workflow-tab").setAttribute("aria-pressed", String(deskPanel === "workflow"));
+      el("world-lookup-tab").hidden = !worldAccess.world && !worldAccess.belief;
+      el("production-history").hidden = deskPanel !== "history";
+      el("world-lookup").hidden = deskPanel !== "world";
+      el("workflow-pane").hidden = deskPanel !== "workflow";
+      el("version").hidden = !showingDraft;
+      el("scene-index").hidden = !showingDraft || !inScenes();
+      el("sheet").hidden = !showingDraft || !view;
+    }
+
+    function draw() {
+      drawPanels();
+      if (!view) {
+        el("version").textContent = "选择场景";
+        return;
+      }
+      const d = view.draft;
+      const placement = d?.fields.placement;
+      const current = currentDraft();
+      const editable = editableDraft();
+      el("draft-title").textContent = inScenes()
+        ? placement?.title || "新场景草稿"
+        : "世界观草稿";
+      el("scene-location").hidden = !placement;
+      el("scene-location").textContent = placement ? locationLabel(placement) : "";
+      el("version").textContent = d
+        ? (current ? "修订 " : "历史修订 ") + view.revision_ref.artifact_revision_id.slice(0, 8)
+        : "新草稿";
+      el("world-warning").hidden = !view.world_changed;
+      el("world-ok").checked = false;
+      el("world-ok").disabled = !editable;
+      if (view.world_changed) {
+        el("world-history").textContent =
+          `草稿起草于世界 ${d.world_ref.world_revision_id}，当前世界 ${view.world_ref.world_revision_id}。`;
+      }
+      el("review").hidden = inScenes();
+      if (!inScenes()) {
+        el("review").textContent = d?.findings.length
+          ? d.findings.map((f) => `${f.scene} · ${f.resource} 缺 ${-f.balance} ${f.unit}`).join(" / ")
+          : d?.checked.length
+            ? "已核对声明的收支，余额足够"
+            : "尚无结构化收支可核对";
+      }
+      el("previous").disabled = !d?.prior_ref || conflict;
+      el("latest").disabled = conflict;
+      el("editing").hidden = !editable;
+      el("placement").hidden = !inScenes();
+      el("scene-note-label").hidden = !inScenes();
+      el("body-label").textContent = inScenes() ? "场景正文" : "新内容";
+      el("body").value = editorValue(d?.fields[inScenes() ? "scene_text" : el("field").value]);
+      if (inScenes()) {
+        for (const [key, id] of Object.entries(placementInputs)) {
+          el(id).value = placement?.[key] ?? "";
+        }
+        el("scene-note").value = editorValue(d?.fields.editor_note);
+      }
+      drawReading();
+      el("annotations").hidden = !inScenes();
+      if (inScenes()) drawAnnotations();
+    }
+
+    async function call(target, action, payload, signal) {
+      const response = await fetch(`${endpoint}/${target}/${action}`, {
+        method: "POST",
+        signal,
+        headers: {
+          Authorization: "Bearer " + credential,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw Error(data.error?.code || data.code || "HTTP " + response.status);
+      }
+      return data;
+    }
+
+    const storyPointLabel = ({ tick, phase }) => `刻度 ${tick} · 阶段 ${phase}`;
+    function storyTimeLabel(entry) {
+      const validity = entry.valid_time;
+      if (validity) {
+        return `生效区间 ${storyPointLabel(validity.start)} 至 ${validity.end ? `${storyPointLabel(validity.end)}（不含终点）` : "终点未记录"}`;
+      }
+      const occurred = entry.source_story_time;
+      if (occurred?.at) return `发生时点 ${storyPointLabel(occurred.at)}`;
+      if (occurred?.earliest && occurred.latest) {
+        return `发生范围 ${storyPointLabel(occurred.earliest)} 至 ${storyPointLabel(occurred.latest)}`;
+      }
+      return "发生时点未明确";
+    }
+
+    function updateWorldMode() {
+      const mode = el("world-query-mode");
+      const world = worldAccess.world === true;
+      const graph = world && worldAccess.graph === true;
+      const belief = worldAccess.belief === true;
+      const onlyBelief = belief && !world;
+      const picker = el("world-subject");
+      const subject = worldSubjects?.subjects.find(({ entity_id }) => entity_id === picker.value);
+      const character = subject?.entity_kind === "CHARACTER";
+      const relationOption = el("world-relations-option");
+      const beliefOption = el("world-belief-option");
+      relationOption.hidden = relationOption.disabled = !graph;
+      beliefOption.hidden = !belief;
+      beliefOption.disabled = !belief || (world && !character);
+      if (onlyBelief) mode.value = "belief";
+      else if (mode.selectedOptions[0]?.disabled) mode.value = "timeline";
+      el("world-subject-search").hidden = !world;
+      el("world-subject-status").hidden = !world;
+      el("world-subject-label").hidden = !world;
+      picker.disabled = !world || !worldSubjects?.subjects.length;
+      el("world-actor-label").hidden = !onlyBelief;
+      el("world-actor-id").disabled = !onlyBelief;
+      el("world-query-submit").disabled = picker.disabled && !onlyBelief;
+      el("world-mode-label").hidden = !world || (!graph && !belief);
+      const relations = mode.value === "relations";
+      el("world-predicate-label").hidden = !relations;
+      const time = el("world-time-mode");
+      if (relations) time.value = "point";
+      time.disabled = relations;
+      const interval = time.value === "interval";
+      el("world-end-time").hidden = !interval;
+      el("world-end-tick").disabled = el("world-end-phase").disabled = !interval;
+      el("world-tick-label").textContent = interval ? "起点刻度（tick）" : "故事刻度（tick）";
+      el("world-phase-label").textContent = interval ? "起点阶段（phase）" : "阶段（phase）";
+    }
+
+    async function findWorldSubjects() {
+      if (!worldAccess.world) return;
+      const output = el("world-subject-status");
+      output.textContent = "正在查找实体…";
+      const search = el("world-search").value.trim();
+      try {
+        const input = search ? { search } : {};
+        if (worldPinnedRef) input.world_ref = worldPinnedRef;
+        const found = await call("world-draft", "subjects", input);
+        worldSubjects = found;
+        const picker = el("world-subject");
+        const previous = picker.value;
+        picker.replaceChildren(new Option("请选择实体", ""), ...found.subjects.map(({ entity_id, name, entity_kind }) =>
+          new Option(`${name} · ${entity_kind} · ${entity_id.slice(0, 8)}`, entity_id),
+        ));
+        if (found.subjects.some(({ entity_id }) => entity_id === previous)) picker.value = previous;
+        updateWorldMode();
+        output.textContent = found.more ? "还有匹配实体，可缩小搜索范围。" : found.subjects.length ? "" : "没有找到匹配实体。";
+      } catch {
+        output.textContent = "暂时无法查找实体。";
+      }
+    }
+
+    function worldResultItem(entry, relations, names) {
+      const item = document.createElement("li");
+      const heading = document.createElement("h4");
+      if (relations) {
+        const subject = entry.subject_id;
+        const object = entry.object_value.entity_id;
+        heading.append(historyReference(names.get(subject) ?? "实体", subject),
+          ` → ${worldPredicates[entry.predicate] ?? entry.predicate} → `,
+          historyReference(names.get(object) ?? "实体", object));
+      } else {
+        heading.textContent = cognitionLabels[entry.epistemic_mode] ?? worldEntryLabels[entry.entry_kind] ?? entry.entry_kind;
+      }
+      const meta = document.createElement("small");
+      meta.textContent = storyTimeLabel(entry);
+      const source = entry.evidence_refs?.find(({ event_ref, artifact_ref }) => event_ref || artifact_ref);
+      const sourceId = source?.event_ref?.event_version_id ?? source?.artifact_ref?.artifact_revision_id;
+      if (sourceId) meta.append(" · ", historyReference("来源版本", sourceId));
+      item.append(heading, meta);
+      if (!relations && entry.safe_summary) {
+        const text = document.createElement("p");
+        text.textContent = entry.safe_summary;
+        item.append(text);
+      }
+      return item;
+    }
+
+    function drawWorldPresentation() {
+      const host = el("world-visual");
+      const widget = window.NovelWorldVisual;
+      const available = typeof widget?.mount === "function";
+      let visual = available && worldDisplay === "visual";
+      const feedback = el("world-visual-status");
+      feedback.textContent = "";
+      host.hidden = !visual;
+      if (visual && worldDrawnResult !== worldResult) {
+        try {
+          worldVisual ??= widget.mount(el("world-visual-canvas"));
+          const { payload, input, trail, subjects, subject, nextCursor } = worldResult;
+          const pageInfo = { page: trail.length, hasPrevious: trail.length > 1, hasNext: Boolean(nextCursor) };
+          const interval = input.subject_time.interval;
+          const range = interval ? { start: interval.start, end: interval.end } : undefined;
+          worldVisual.draw(payload, { subjects, subject, range, pageInfo });
+          worldDrawnResult = worldResult;
+        } catch {
+          visual = false;
+          feedback.textContent = "图形暂时无法显示，已切换为文字。";
+        }
+      }
+      host.hidden = !visual;
+      el("world-query-list").hidden = visual;
+      el("world-view-visual").disabled = !available;
+      el("world-view-visual").setAttribute("aria-pressed", String(visual));
+      el("world-view-text").setAttribute("aria-pressed", String(!visual));
+      el("world-visual-fullscreen").hidden = !document.fullscreenEnabled || typeof host.requestFullscreen !== "function";
+    }
+
+    for (const display of ["visual", "text"]) {
+      el(`world-view-${display}`).onclick = () => {
+        worldDisplay = display;
+        drawWorldPresentation();
+      };
+    }
+    el("world-visual-fullscreen").onclick = async () => {
+      try {
+        if (document.fullscreenElement === el("world-visual")) await document.exitFullscreen();
+        else await el("world-visual").requestFullscreen();
+      } catch {
+        el("world-visual-status").textContent = "当前浏览器无法打开全屏。";
+      }
+    };
+    document.addEventListener("fullscreenchange", () => {
+      el("world-visual-fullscreen").textContent = document.fullscreenElement === el("world-visual") ? "退出全屏" : "全屏";
+    });
+
+    function resultStoryTime(subjectTime) {
+      if (subjectTime.kind === "POINT") return storyPointLabel(subjectTime.at);
+      const { start, end } = subjectTime.interval;
+      return `查询区间 ${storyPointLabel(start)} 至 ${storyPointLabel(end)}（不含终点）`;
+    }
+
+    function clearWorldResult() {
+      worldResult = null;
+      worldDrawnResult = null;
+      el("world-query-results").hidden = true;
+      el("world-query-list").replaceChildren();
+      worldVisual?.clear();
+    }
+
+    function drawWorldPin() {
+      el("world-pin").hidden = !worldPinnedRef;
+      el("world-pin-revision").replaceChildren(...(worldPinnedRef
+        ? [historyReference("固定世界修订", worldPinnedRef.world_revision_id)]
+        : []));
+    }
+
+    async function loadWorldPage(context, trail) {
+      const output = el("world-query-status");
+      output.textContent = "正在查询…";
+      try {
+        const cursor = trail.at(-1);
+        const response = await call("world-draft", "query", cursor ? { ...context.input, cursor } : context.input);
+        const { world_ref, payload } = response;
+        const relations = context.input.query.kind === "NEIGHBORHOOD";
+        const belief = context.input.knowledge_cut.plane === "BELIEF";
+        const visibleSubjects = belief ? [context.subject] : [...context.searchedSubjects, ...(response.subjects ?? [])];
+        const subjects = [...new Map(visibleSubjects.map((subject) => [subject.entity_id, subject])).values()];
+        const names = new Map(subjects.map(({ entity_id, name }) => [entity_id, name]));
+        worldResult = { ...context, input: { ...context.input, world_ref }, subjects, payload, trail, nextCursor: payload.next_cursor };
+        const entries = relations ? payload.relations : payload.entries;
+        el("world-query-title").textContent = `${context.subject.name} · ${relations ? "实体关系" : belief ? "角色认知" : "事实与状态"}`;
+        const metadata = el("world-query-context");
+        metadata.replaceChildren(resultStoryTime(context.input.subject_time), " · ",
+          historyReference("世界修订", world_ref.world_revision_id), " · ", coverageLabels[payload.coverage] ?? payload.coverage);
+        if (belief) metadata.append(` · 获知截止 ${storyPointLabel(context.input.knowledge_cut.known_at)}`);
+        el("world-query-list").replaceChildren(...entries.map((entry) => worldResultItem(entry, relations, names)));
+        el("world-query-results").hidden = false;
+        drawWorldPresentation();
+        el("world-query-pages").hidden = trail.length === 1 && !payload.next_cursor;
+        el("world-query-previous").disabled = trail.length === 1;
+        el("world-query-next").disabled = !payload.next_cursor;
+        el("world-query-page-number").textContent = `第 ${trail.length} 页`;
+        output.textContent = entries.length ? "" : "此页未返回记录。";
+        focusTarget = el("world-query-title");
+      } catch (error) {
+        output.textContent = error.message === "VIEW_DENIED" ? "当前权限无法读取这个查询。" : "暂时无法完成世界查询。";
+      }
+    }
+
+    el("world-predicate").replaceChildren(...Object.entries(worldPredicates).map(([key, label]) => new Option(label, key)));
+    el("world-query-mode").onchange = updateWorldMode;
+    el("world-time-mode").onchange = updateWorldMode;
+    el("world-subject").onchange = updateWorldMode;
+    el("world-subject-search").onsubmit = (event) => {
+      event.preventDefault();
+      run(findWorldSubjects);
+    };
+    function readStoryPoint(tickId, phaseId) {
+      const tick = el(tickId).valueAsNumber;
+      const phase = el(phaseId).valueAsNumber;
+      if (!Number.isSafeInteger(tick) || !Number.isInteger(phase) || phase < 0 || phase > 2147483647) {
+        throw Error("请填写有效的故事刻度与阶段。");
+      }
+      return { tick, phase };
+    }
+
+    function readWorldSubjectTime(relations) {
+      const start = readStoryPoint("world-tick", "world-phase");
+      if (relations || el("world-time-mode").value === "point") return { kind: "POINT", at: start };
+      const end = readStoryPoint("world-end-tick", "world-end-phase");
+      if (!(start.tick < end.tick || (start.tick === end.tick && start.phase < end.phase))) {
+        throw Error("区间终点须晚于起点。");
+      }
+      return { kind: "INTERVAL", interval: { start, end, bounds: "[)" } };
+    }
+
+    el("world-query-form").onsubmit = (event) => {
+      event.preventDefault();
+      run(async () => {
+        const onlyBelief = worldAccess.belief && !worldAccess.world;
+        const actor = el("world-actor-id");
+        if (onlyBelief && !actor.checkValidity()) throw Error("请填写角色 ID。");
+        const id = onlyBelief ? actor.value.toLowerCase() : el("world-subject").value;
+        const subjects = worldSubjects?.subjects ?? [];
+        const subject = onlyBelief
+          ? { entity_id: id, name: `角色 ${id.slice(0, 8)}`, entity_kind: "CHARACTER" }
+          : subjects.find(({ entity_id }) => entity_id === id);
+        if (!subject) throw Error("请选择实体。");
+        const mode = el("world-query-mode").value;
+        const graph = worldAccess.world && worldAccess.graph && mode === "relations";
+        const belief = onlyBelief || (worldAccess.belief && mode === "belief" && subject.entity_kind === "CHARACTER");
+        const subjectTime = readWorldSubjectTime(graph);
+        const knowledgeCut = belief
+          ? { plane: "BELIEF", actor_id: id, known_at: subjectTime.at ?? subjectTime.interval.end }
+          : { plane: "WORLD" };
+        const entryKinds = belief ? ["OBSERVATION", "INTENT"] : ["FACT", "STATE_ASSERTION"];
+        const query = graph
+          ? { kind: "NEIGHBORHOOD", seed_ids: [id], predicates: [el("world-predicate").value], direction: "BOTH", max_hops: 1, max_edges: 50 }
+          : { kind: "TIMELINE", subject_ids: [id], entry_kinds: entryKinds, time_axis: "RELEVANT", include_inactive: false };
+        await loadWorldPage({ input: {
+          world_ref: worldPinnedRef ?? worldSubjects?.world_ref,
+          knowledge_cut: knowledgeCut,
+          subject_time: subjectTime,
+          query,
+          page_size: 30,
+        }, searchedSubjects: subjects, subject }, [null]);
+      });
+    };
+    el("world-query-previous").onclick = () => run(() => loadWorldPage(worldResult, worldResult.trail.slice(0, -1)));
+    el("world-query-next").onclick = () => run(() => loadWorldPage(worldResult, [...worldResult.trail, worldResult.nextCursor]));
+    el("world-return-current").onclick = () => run(async () => {
+      if (!worldPinnedRef) return;
+      worldPinnedRef = null;
+      const url = new URL(location.href);
+      url.searchParams.delete("revision");
+      history.replaceState(history.state, "", url);
+      worldSubjects = null;
+      el("world-subject").replaceChildren();
+      el("world-query-status").textContent = "";
+      clearWorldResult();
+      drawWorldPin();
+      updateWorldMode();
+      focusTarget = el("world-lookup-title");
+      if (worldAccess.world) await findWorldSubjects();
+    });
+
+    function historyStatus(text) {
+      const output = el("history-status");
+      if (output.textContent !== text) output.textContent = text;
+    }
+
+    function historyReference(label, id) {
+      const ref = document.createElement("span");
+      ref.textContent = `${label} ${id.slice(0, 8)}`;
+      ref.title = id;
+      return ref;
+    }
+
+    function evidenceButton(label, action) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = label;
+      button.onclick = action;
+      return button;
+    }
+
+    function evidenceText(value, label, className = "") {
+      const content = document.createElement("pre");
+      content.tabIndex = 0;
+      content.className = className;
+      content.setAttribute("role", "region");
+      content.setAttribute("aria-label", label);
+      content.textContent = value;
+      return content;
+    }
+
+    function historyEvidence(entry) {
+      const details = document.createElement("details");
+      details.className = "history-evidence";
+      const summary = document.createElement("summary");
+      summary.textContent = "查看证据";
+      summary.dataset.eventId = entry.event_id;
+      const feedback = document.createElement("p");
+      feedback.setAttribute("role", "status");
+      const retry = evidenceButton("重试", () => loadEvidence(...retryArgs));
+      retry.hidden = true;
+      const reading = document.createElement("div");
+      details.append(summary, feedback, retry, reading);
+      let loading = false, currentPage, directoryPage, retryArgs;
+
+      function drawEvidence(page, focus = false) {
+        const { evidence, trail, sceneIndex, view } = page;
+        const data = evidence.content;
+        const directory = evidence.kind === "RELEASE_RECORD" && Array.isArray(data.scenes);
+        const manuscriptLabel = view === "original_review" ? "原始评审回复" : manuscriptLabels[evidence.kind];
+        const manuscript = manuscriptLabel && typeof data.text === "string";
+        const version = document.createElement("small");
+        version.textContent = `${evidence.kind} · 修订 ${evidence.artifact_ref.artifact_revision_id}`;
+        reading.replaceChildren(version);
+        version.tabIndex = -1;
+        if (directory) {
+          const count = document.createElement("p");
+          count.textContent = `定稿目录 · ${data.total_scenes} 场`;
+          const list = document.createElement("ol");
+          list.className = "evidence-directory";
+          list.start = trail.at(-1) + 1;
+          for (const scene of data.scenes) {
+            const item = document.createElement("li");
+            const button = evidenceButton(scene.title || `场景 ${scene.scene_index + 1}`,
+              () => loadEvidence([0], scene.scene_index, true));
+            button.dataset.sceneIndex = scene.scene_index;
+            item.append(button);
+            list.append(item);
+          }
+          reading.append(count, list);
+        } else if (manuscript) {
+          if (sceneIndex !== undefined && directoryPage) {
+            reading.append(" ", evidenceButton("返回定稿目录", () => {
+              if (loading) return;
+              drawEvidence(directoryPage);
+              [...reading.querySelectorAll("[data-scene-index]")]
+                .find((button) => Number(button.dataset.sceneIndex) === sceneIndex)?.focus({ preventScroll: true });
+            }));
+          }
+          const title = document.createElement("h4");
+          title.textContent = view === "original_review" ? manuscriptLabel : [manuscriptLabel, data.title].filter(Boolean).join(" · ");
+          reading.append(title);
+          if (data.span) {
+            const span = document.createElement("small");
+            span.textContent = data.span.end > data.span.start
+              ? `第 ${data.span.start + 1}–${data.span.end} 字符 · 共 ${data.text_length} 字符`
+              : `共 ${data.text_length} 字符`;
+            reading.append(span);
+          }
+          reading.append(evidenceText(data.text, manuscriptLabel, "evidence-manuscript"));
+          if (view === "original_review") {
+            reading.append(evidenceButton("返回判定记录", () => loadEvidence([0], undefined, true)));
+          }
+        } else {
+          reading.append(evidenceText(renderValue(data), "证据内容"));
+          if (evidence.kind === "EXTERNAL_BOOK_COMPLETION_DECISION") {
+            reading.append(evidenceButton("查阅原始评审回复", () => loadEvidence([0], undefined, true, "original_review")));
+          }
+        }
+
+        if (directory || manuscript || Array.isArray(data.items)) {
+          const controls = document.createElement("div");
+          controls.className = "bar";
+          const next = data.next_offset ?? null;
+          if (trail.length > 1 || next !== null) {
+            const previous = evidenceButton("上一页", () => loadEvidence(trail.slice(0, -1), sceneIndex, true, view));
+            previous.disabled = trail.length === 1;
+            const nextPage = evidenceButton("下一页", () => loadEvidence([...trail, next], sceneIndex, true, view));
+            nextPage.disabled = next === null;
+            controls.append(previous, `第 ${trail.length} 页`, nextPage);
+            reading.append(controls);
+          }
+          const { text, scenes, ...metadata } = data;
+          const more = document.createElement("details");
+          const label = document.createElement("summary");
+          label.textContent = "查看证据信息";
+          more.append(label, evidenceText(renderValue(metadata), "证据信息"));
+          reading.append(more);
+        }
+        currentPage = page;
+        feedback.textContent = "";
+        retry.hidden = true;
+        if (focus && details.open && details.isConnected) version.focus();
+      }
+
+      async function loadEvidence(trail = [0], sceneIndex, focus = false, view) {
+        if (loading) return;
+        loading = true;
+        retryArgs = [trail, sceneIndex, focus, view];
+        retry.hidden = true;
+        feedback.textContent = "正在读取证据…";
+        try {
+          const input = { event_id: entry.event_id };
+          if (trail.at(-1)) input.offset = trail.at(-1);
+          if (sceneIndex !== undefined) input.scene_index = sceneIndex;
+          if (view !== undefined) input.view = view;
+          const evidence = await call("world-draft", "evidence", input);
+          const page = { evidence, trail, sceneIndex, view };
+          if (evidence.kind === "RELEASE_RECORD" && Array.isArray(evidence.content.scenes)) directoryPage = page;
+          drawEvidence(page, focus);
+        } catch {
+          feedback.textContent = "暂时无法读取证据。";
+          retry.hidden = false;
+        } finally {
+          loading = false;
+        }
+      }
+      details.ontoggle = () => {
+        if (details.open && !currentPage) loadEvidence();
+      };
+      return details;
+    }
+
+    function historyEntry(entry) {
+      const item = document.createElement("li");
+      const heading = document.createElement("h3");
+      heading.textContent = entry.label || entry.topic;
+      const meta = document.createElement("small");
+      meta.append(timeElement(entry.created_at, historyDate));
+      if (entry.role) meta.append(" · ", roleLabels[entry.role] ?? entry.role);
+      if (entry.revision_number != null) meta.append(` · 第 ${entry.revision_number} 版`);
+      if (entry.scene_id) meta.append(" · ", historyReference("场景", entry.scene_id));
+      const world = entry.world_ref?.world_revision_id;
+      if (world) meta.append(" · ", historyReference("世界", world));
+      const revision = entry.revision_ref?.artifact_revision_id;
+      if (revision) meta.append(" · ", historyReference("修订", revision));
+      if (entry.annotation_change?.annotation_id) {
+        meta.append(" · ", historyReference("批注", entry.annotation_change.annotation_id));
+      }
+      if (entry.review_state) meta.append(" · ", reviewStateLabels[entry.review_state] ?? entry.review_state);
+      item.append(heading, meta);
+      if (entry.changed_fields?.length) {
+        const fields = entry.scene_id ? sceneFields : worldFields;
+        const changed = document.createElement("p");
+        changed.textContent = `修改条目 · ${entry.changed_fields.map((field) => field === "placement" ? "位置与标题" : fields[field] ?? field).join("、")}`;
+        item.append(changed);
+      }
+      if (entry.reason) {
+        const reason = document.createElement("p");
+        reason.className = "history-reason";
+        reason.textContent = entry.reason;
+        item.append(reason);
+      }
+      if (entry.findings?.length || entry.checked?.includes("declared_resource_plan")) {
+        const findings = document.createElement("p");
+        findings.textContent = entry.findings?.length
+          ? entry.findings.map((f) => `${f.scene} · ${f.resource} 缺 ${-f.balance} ${f.unit}`).join(" / ")
+          : "已核对声明的收支，余额足够";
+        item.append(findings);
+      }
+      if (entry.topic === "author.draft_submitted" && revision) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = "查看此修订";
+        button.dataset.eventId = entry.event_id;
+        button.onclick = () => run(() => openHistoryRevision(entry));
+        item.append(button);
+      }
+      if (entry.can_read_evidence === true) item.append(historyEvidence(entry));
+      return item;
+    }
+
+    function drawHistory(page, trail) {
+      const rows = el("history-list");
+      if (JSON.stringify(historyPage?.entries) !== JSON.stringify(page.entries)) {
+        const active = document.activeElement;
+        const focusedId = active?.dataset.eventId;
+        const existing = new Map(historyPage?.entries.map((entry, index) => [entry.event_id, index]));
+        rows.replaceChildren(...page.entries.map((entry) => {
+          const index = existing.get(entry.event_id);
+          if (index !== undefined && JSON.stringify(entry) === JSON.stringify(historyPage.entries[index])) {
+            return rows.children[index];
+          }
+          return historyEntry(entry);
+        }));
+        if (rows.contains(active)) {
+          active.focus({ preventScroll: true });
+        } else if (focusedId) {
+          const focus = [...rows.querySelectorAll("[data-event-id]")].find((control) => control.dataset.eventId === focusedId);
+          (focus || el("history-title")).focus({ preventScroll: true });
+        }
+      }
+      historyPage = page;
+      historyTrail = trail;
+      el("history-pages").hidden = trail.length === 1 && !page.next_cursor;
+      el("history-previous").disabled = trail.length === 1;
+      el("history-next").disabled = !page.next_cursor;
+      el("history-page-number").textContent = `第 ${trail.length} 页`;
+      historyStatus(page.entries.length ? "" : "此页没有创作记录。");
+    }
+
+    const historyVisible = () => deskPanel === "history" && !document.hidden;
+    async function loadHistory(trail = historyTrail) {
+      if (!historyVisible()) return;
+      clearTimeout(historyTimer);
+      historyRequest?.abort();
+      const request = new AbortController();
+      historyRequest = request;
+      const cursor = trail.at(-1);
+      if (!historyPage) historyStatus("正在读取创作日志…");
+      try {
+        const page = await call("world-draft", "history", cursor ? { cursor } : {}, request.signal);
+        if (!request.signal.aborted) drawHistory(page, trail);
+      } catch {
+        if (!request.signal.aborted) historyStatus("暂时无法读取创作日志。");
+      } finally {
+        if (historyRequest === request) {
+          historyRequest = null;
+          if (historyVisible() && historyTrail.length === 1) historyTimer = setTimeout(loadHistory, 10000);
+        }
+      }
+    }
+
+    function watchHistory() {
+      if (historyVisible()) {
+        loadHistory();
+      } else {
+        clearTimeout(historyTimer);
+        historyRequest?.abort();
+        historyRequest = null;
+      }
+    }
+
+    function showDeskPanel(panel) {
+      deskPanel = panel;
+      drawPanels();
+      watchHistory();
+      watchWorkflow();
+    }
+
+    el("workflow-recovery-form").onsubmit = async (event) => {
+      event.preventDefault();
+      const field = el("workflow-recovery-token");
+      const action = el("workflow-recovery-submit");
+      const output = el("workflow-recovery-result");
+      const token = field.value;
+      field.value = "";
+      action.disabled = true;
+      output.textContent = "正在检查可恢复的任务…";
+      try {
+        const response = await fetch(endpoint + "/production/resume", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+          body: "{}",
+        });
+        const data = await response.json();
+        if (!response.ok) throw Error(data.safe_message || "恢复请求失败");
+        output.textContent = `已唤醒 ${data.awakened} 个任务，已回收 ${data.recovered} 个失联任务，已关闭 ${data.closed_waits} 项过期等待。`;
+        if (deskPanel === "workflow") loadWorkflow();
+      } catch (error) {
+        output.textContent = error.message;
+      } finally {
+        action.disabled = false;
+      }
+    };
+
+    el("history-refresh").onclick = () => loadHistory([null]);
+    el("history-previous").onclick = () => loadHistory(historyTrail.slice(0, -1));
+    el("history-next").onclick = () => loadHistory([...historyTrail, historyPage.next_cursor]);
+    document.addEventListener("visibilitychange", watchHistory);
+
+    function activityStatus(text) {
+      const output = el("activity-status");
+      if (output.textContent !== text) output.textContent = text;
+    }
+
+    function timeElement(timestamp, dateFormat = activityDate) {
+      const time = document.createElement("time");
+      time.dateTime = timestamp;
+      time.textContent = dateFormat.format(new Date(timestamp));
+      return time;
+    }
+
+    function workflowTask(task) {
+      const item = document.createElement("li");
+      const title = document.createElement("strong");
+      title.textContent = `${workflowStageLabels[task.stage] ?? task.stage ?? task.task_kind} · ${workflowLabels[task.state] ?? task.state}`;
+      const metadata = document.createElement("small");
+      metadata.append(historyReference("任务", task.task_id), ` · ${roleLabels[task.role_id] ?? task.role_id} · 代次 ${task.generation}`);
+      if (task.stage && task.stage !== task.task_kind) metadata.append(` · ${task.task_kind}`);
+      if (task.updated_at) metadata.append(" · 更新 ", timeElement(task.updated_at, historyDate));
+      item.append(title, metadata);
+      if (task.blocker_reason) {
+        const reason = document.createElement("small");
+        reason.textContent = workflowBlockerLabels[task.blocker_reason] ?? task.blocker_reason;
+        if (task.blocked_since) reason.append(" · 受阻于 ", timeElement(task.blocked_since, historyDate));
+        if (task.retry_not_before) reason.append(" · 最早重试 ", timeElement(task.retry_not_before, historyDate));
+        item.append(reason);
+      }
+      return item;
+    }
+
+    function drawWorkflow(data) {
+      const tasks = data.recent_tasks;
+      const signature = JSON.stringify(data);
+      if (workflowSnapshot !== signature) {
+        const label = (value) => workflowLabels[value] ?? value;
+        el("workflow-state").textContent = label(data.workflow_state);
+        el("workflow-counts").replaceChildren(...Object.entries(data.counts).map(([state, count]) => {
+          const item = document.createElement("div");
+          const term = document.createElement("dt");
+          const value = document.createElement("dd");
+          term.textContent = label(state);
+          value.textContent = count;
+          item.append(term, value);
+          return item;
+        }));
+        el("workflow-approvals").textContent = `待审核 ${data.pending_review_count} 项 · 待作者审批 ${data.pending_author_approval_count} 项`;
+        const blockers = Object.entries(data.blockers).map(([state, count]) => `${label(state)} ${count} 项`);
+        el("workflow-blockers").textContent = blockers.length ? `受阻任务 · ${blockers.join(" · ")}` : "";
+        el("workflow-blockers").hidden = !blockers.length;
+        el("workflow-truncated").textContent = `仅显示最近 ${tasks.length} 项任务。`;
+        el("workflow-truncated").hidden = !data.recent_tasks_truncated;
+        el("workflow-empty").hidden = tasks.length > 0;
+        el("workflow-tasks").replaceChildren(...tasks.map(workflowTask));
+        workflowSnapshot = signature;
+      }
+      el("workflow-last-success").replaceChildren("上次成功更新 ", timeElement(new Date().toISOString()));
+      el("workflow-info").hidden = false;
+      el("workflow-message").textContent = "";
+    }
+
+    const workflowVisible = () => deskPanel === "workflow" && !document.hidden;
+    async function refreshWorkflow() {
+      if (!workflowVisible()) return;
+      clearTimeout(workflowTimer);
+      workflowRequest?.abort();
+      const request = new AbortController();
+      workflowRequest = request;
+      if (!workflowSnapshot) el("workflow-message").textContent = "正在读取制作状态…";
+      try {
+        const data = await call("world-draft", "workflow", {}, request.signal);
+        if (!request.signal.aborted) drawWorkflow(data);
+      } catch {
+        if (!request.signal.aborted) el("workflow-message").textContent = "暂时无法更新制作状态。";
+      } finally {
+        if (workflowRequest === request) {
+          workflowRequest = null;
+          if (workflowVisible()) workflowTimer = setTimeout(refreshWorkflow, 10000);
+        }
+      }
+    }
+
+    function watchWorkflow() {
+      if (workflowVisible()) {
+        refreshWorkflow();
+      } else {
+        clearTimeout(workflowTimer);
+        workflowRequest?.abort();
+        workflowRequest = null;
+      }
+    }
+
+    el("workflow-refresh").onclick = refreshWorkflow;
+    document.addEventListener("visibilitychange", watchWorkflow);
+
+    function drawActivity(entries) {
+      const list = document.createDocumentFragment();
+      for (const entry of entries) {
+        const item = document.createElement("li");
+        const title = document.createElement("strong");
+        title.textContent = `${activityToolLabels[entry.tool_name] ?? entry.tool_name} · ${activityStateLabels[entry.state] ?? entry.state}`;
+        const principal = document.createElement("span");
+        principal.textContent = `执行者 ${entry.principal_id.slice(0, 8)}`;
+        principal.title = entry.principal_id;
+        const metadata = document.createElement("small");
+        metadata.append(principal, " · 开始 ", timeElement(entry.started_at));
+        if (entry.finished_at) metadata.append(" · 结束 ", timeElement(entry.finished_at));
+        item.append(title, metadata);
+        if (entry.error_code) {
+          const error = document.createElement("small");
+          error.textContent = `错误代码 ${entry.error_code}`;
+          item.append(error);
+        }
+        list.append(item);
+      }
+      el("activity-list").replaceChildren(list);
+      const lastSuccess = el("activity-last-success");
+      lastSuccess.replaceChildren("上次成功更新 ", timeElement(new Date().toISOString()));
+      lastSuccess.hidden = false;
+      activityStatus(entries.length ? "" : "暂无近期主创 MCP 工具记录。");
+    }
+
+    const viewActivity = () => !activityCard.hidden && !activityBody.hidden && !document.hidden;
+    async function refreshActivity() {
+      if (!viewActivity() || activityRequest) return;
+      clearTimeout(activityTimer);
+      const request = new AbortController();
+      activityRequest = request;
+      try {
+        const { entries } = await call("world-draft", "activity", {}, request.signal);
+        if (!request.signal.aborted) drawActivity(entries);
+      } catch {
+        if (!request.signal.aborted) activityStatus("暂时无法更新活动记录，稍后自动重试。");
+      } finally {
+        if (activityRequest === request) {
+          activityRequest = null;
+          if (viewActivity()) activityTimer = setTimeout(refreshActivity, 5000);
+          keepActivityOnscreen();
+        }
+      }
+    }
+
+    function watchActivity() {
+      if (viewActivity()) {
+        refreshActivity();
+      } else {
+        clearTimeout(activityTimer);
+        activityRequest?.abort();
+        activityRequest = null;
+      }
+    }
+
+    el("activity-toggle").onclick = () => {
+      activityBody.hidden = !activityBody.hidden;
+      activityCard.classList.toggle("expanded", !activityBody.hidden);
+      el("activity-toggle").setAttribute("aria-expanded", String(!activityBody.hidden));
+      if (!activityBody.hidden && !el("activity-list").children.length) activityStatus("正在读取活动记录…");
+      keepActivityOnscreen();
+      watchActivity();
+    };
+    document.addEventListener("visibilitychange", watchActivity);
+
+    function placeActivity(right, bottom) {
+      const { clientWidth, clientHeight } = document.documentElement;
+      const limitRight = clientWidth - activityCard.offsetWidth - 8;
+      const limitBottom = clientHeight - activityCard.offsetHeight - 8;
+      activityCard.style.right = `${Math.max(8, Math.min(right, limitRight))}px`;
+      activityCard.style.bottom = `${Math.max(8, Math.min(bottom, limitBottom))}px`;
+    }
+
+    function keepActivityOnscreen() {
+      if (activityCard.hidden) return;
+      const { right, bottom } = getComputedStyle(activityCard);
+      placeActivity(parseFloat(right), parseFloat(bottom));
+    }
+
+    activityHandle.onpointerdown = (event) => {
+      if (event.button !== 0 || activityDrag) return;
+      const { right, bottom } = getComputedStyle(activityCard);
+      activityDrag = { x: event.clientX, y: event.clientY, right: parseFloat(right), bottom: parseFloat(bottom) };
+      activityHandle.setPointerCapture(event.pointerId);
+    };
+    activityHandle.onpointermove = (event) => {
+      if (!activityDrag || !activityHandle.hasPointerCapture(event.pointerId)) return;
+      const { x, y, right, bottom } = activityDrag;
+      placeActivity(right + x - event.clientX, bottom + y - event.clientY);
+    };
+    activityHandle.onlostpointercapture = () => activityDrag = null;
+    window.addEventListener("resize", keepActivityOnscreen);
+
+    async function readDraft(target, id, ref) {
+      const payload = ref ? { revision_ref: ref } : {};
+      if (target === "scene-draft") payload.scene_id = id;
+      const data = await call(target, "read", payload);
+      if (target === "world-draft") {
+        worldAccess = data.world_access ?? {};
+        if (!worldAccess.world) worldSubjects = null;
+        const lastQuery = worldResult?.input;
+        if ((!worldAccess.world && lastQuery?.knowledge_cut.plane !== "BELIEF") || (!worldAccess.graph && lastQuery?.query.kind === "NEIGHBORHOOD") ||
+            (!worldAccess.belief && lastQuery?.knowledge_cut.plane === "BELIEF")) {
+          clearWorldResult();
+        }
+      }
+      return data;
+    }
+
+    function setDraft(target, draftView, id) {
+      kind = target;
+      view = draftView;
+      sceneId = id;
+      resetEditor();
+      el("editing").open = false;
+      const fields = inScenes() ? sceneFields : worldFields;
+      el("field").replaceChildren(
+        ...Object.entries(fields).map(([key, name]) => new Option(name, key)),
+      );
+      if (!inScenes()) el("field").value = worldField;
+      if (deskPanel !== "draft") showDeskPanel("draft");
+      draw();
+    }
+
+    function markScene() {
+      for (const button of el("scene-list").querySelectorAll("button")) {
+        if (button.dataset.sceneId === sceneId) button.setAttribute("aria-current", "true");
+        else button.removeAttribute("aria-current");
+      }
+    }
+
+    async function loadScenePage(trail) {
+      const cursor = trail.at(-1);
+      const payload = cursor ? { cursor, limit: pageSize } : { limit: pageSize };
+      scenePage = await call("scene-draft", "list", payload);
+      cursorTrail = trail;
+      const { scenes, can_submit, next_cursor } = scenePage;
+      el("scene-empty").hidden = scenes.length > 0;
+      el("scene-empty").textContent = trail.length === 1
+        ? "当前分支还没有场景草稿。"
+        : "这一页没有场景。";
+      el("new-scene").hidden = !can_submit;
+      el("scene-pages").hidden = trail.length === 1 && !next_cursor;
+      el("page-number").textContent = `第 ${trail.length} 页`;
+      el("previous-page").disabled = trail.length === 1;
+      el("next-page").disabled = !next_cursor;
+      const groups = document.createDocumentFragment();
+      let groupLabel;
+      let list;
+      for (const scene of scenes) {
+        const label = `第 ${scene.volume} 卷 · 第 ${scene.chapter} 章`;
+        if (label !== groupLabel) {
+          groupLabel = label;
+          const group = document.createElement("div");
+          group.className = "scene-group";
+          const heading = document.createElement("h3");
+          heading.textContent = label;
+          list = document.createElement("ul");
+          group.append(heading, list);
+          groups.append(group);
+        }
+        const item = document.createElement("li");
+        const button = document.createElement("button");
+        button.type = "button";
+        button.dataset.sceneId = scene.scene_id;
+        const status = scene.has_prose === false ? "待写" : `第 ${scene.revision_number} 版`;
+        button.textContent = `场景 ${scene.position} · ${scene.title}（${status}）`;
+        button.onclick = () => run(() => openScene(scene.scene_id));
+        item.append(button);
+        list.append(item);
+      }
+      el("scene-list").replaceChildren(groups);
+      el("scene-list").scrollTop = 0;
+      markScene();
+    }
+
+    async function run(fn) {
+      if (busy) return;
+      busy = true;
+      focusTarget = null;
+      const active = document.activeElement;
+      const panels = [el("desk-nav"), el("scene-index"), el("sheet"), el("login"), el("production-history"), el("world-lookup"), el("workflow-pane")];
+      for (const panel of panels) panel.inert = true;
+      try {
+        await fn();
+      } catch (e) {
+        status(e.message);
+      } finally {
+        for (const panel of panels) panel.inert = false;
+        (focusTarget || active)?.focus({ preventScroll: !focusTarget });
+        busy = false;
+      }
+    }
+    el("connect").onclick = () =>
+      run(async () => {
+        const work = el("work").value.toLowerCase();
+        const branch = el("branch").value.toLowerCase();
+        if (!uuidPattern.test(work) || !uuidPattern.test(branch))
+          throw Error("请填写有效的作品与分支 ID");
+        const linkScope = work === params.get("work")?.toLowerCase() && branch === params.get("branch")?.toLowerCase();
+        const revision = linkScope ? params.get("revision") : null;
+        endpoint = `/api/v1/works/${work}/branches/${branch}`;
+        credential = el("token").value;
+        setDraft("world-draft", await readDraft("world-draft"));
+        el("login").hidden = true;
+        el("desk-nav").hidden = false;
+        el("activity").hidden = false;
+        el("token").value = "";
+        focusTarget = el("draft-title");
+        status("已读取作品草稿");
+        if (revision !== null) {
+          if (!uuidPattern.test(revision)) {
+            status("链接中的世界修订 ID 无效，已打开当前草稿。");
+          } else if (!worldAccess.world && !worldAccess.belief) {
+            status("当前凭据无法查阅链接中的世界修订。");
+          } else {
+            worldPinnedRef = { work_id: work, branch_id: branch, world_revision_id: revision.toLowerCase() };
+            await openWorldLookup();
+          }
+        }
+      });
+
+    function placementChanged() {
+      const saved = view.draft?.fields.placement;
+      return Object.entries(placementInputs).some(([key, id]) => {
+        const input = el(id);
+        if (key === "title") return input.value !== titleInputValue(saved?.title);
+        const value = input.value === "" ? undefined : input.valueAsNumber;
+        return input.validity.badInput || value !== saved?.[key];
+      });
+    }
+
+    function editorDirty() {
+      const fields = view.draft?.fields;
+      return (
+        el("reason").value.trim() !== "" ||
+        el("body").value !== editorValue(fields?.[inScenes() ? "scene_text" : worldField]) ||
+        (inScenes() && (placementChanged() || el("scene-note").value !== editorValue(fields?.editor_note)))
+      );
+    }
+
+    function dirty() {
+      return view && (
+        editorDirty() || !el("buffer").hidden ||
+        (inScenes() && (el("annotation-message").value || el("annotation-reason").value))
+      );
+    }
+
+    function clearResolution() {
+      resolving = null;
+      el("annotation-reason").value = "";
+    }
+
+    function resetEditor({ keepAnnotations = false } = {}) {
+      pending = null;
+      conflict = false;
+      el("reason").value = "";
+      el("buffer").hidden = true;
+      el("mine").textContent = "";
+      el("rebase").hidden = false;
+      if (!keepAnnotations) {
+        el("annotation-message").value = "";
+        clearResolution();
+      }
+    }
+
+    function canLeave(prompt) {
+      if (conflict) {
+        status("请先核对最新版本并处理提交冲突。");
+        return false;
+      }
+      return !dirty() || confirm(prompt);
+    }
+
+    function resumeDraft() {
+      showDeskPanel("draft");
+      focusTarget = el(view ? "draft-title" : "scene-index-title");
+      status("");
+    }
+
+    async function openHistoryRevision(entry) {
+      const id = entry.scene_id ?? undefined;
+      const target = id ? "scene-draft" : "world-draft";
+      const ref = entry.revision_ref;
+      if (kind === target && sceneId === id && view?.revision_ref?.artifact_revision_id === ref.artifact_revision_id) {
+        resumeDraft();
+        return;
+      }
+      if (!canLeave("放弃尚未提交的修改并查看这次修订？")) return;
+      const draftView = await readDraft(target, id, ref);
+      if (id && !scenePage) await loadScenePage([null]);
+      setDraft(target, draftView, id);
+      if (id) markScene();
+      focusTarget = el("draft-title");
+      status("已读取日志中的修订");
+    }
+
+    el("history-tab").onclick = () =>
+      run(() => {
+        if (deskPanel === "history") return;
+        showDeskPanel("history");
+        focusTarget = el("history-title");
+        status("");
+      });
+
+    el("workflow-tab").onclick = () =>
+      run(() => {
+        if (deskPanel === "workflow") return;
+        showDeskPanel("workflow");
+        focusTarget = el("workflow-title");
+        status("");
+      });
+
+    async function openWorldLookup() {
+      if ((!worldAccess.world && !worldAccess.belief) || deskPanel === "world") return;
+      showDeskPanel("world");
+      drawWorldPin();
+      updateWorldMode();
+      focusTarget = el("world-lookup-title");
+      status("");
+      if (worldAccess.world && !worldSubjects) await findWorldSubjects();
+    }
+
+    el("world-lookup-tab").onclick = () => run(openWorldLookup);
+
+    el("scene-tab").onclick = () =>
+      run(async () => {
+        if (inScenes()) {
+          if (deskPanel !== "draft") resumeDraft();
+          return;
+        }
+        if (!canLeave("放弃尚未提交的修改并查看章节与场景？")) return;
+        await loadScenePage([null]);
+        setDraft("scene-draft", null);
+        focusTarget = el("scene-index-title");
+        status("已读取场景目录");
+      });
+    el("world-tab").onclick = () =>
+      run(async () => {
+        if (!inScenes()) {
+          if (deskPanel !== "draft") resumeDraft();
+          return;
+        }
+        if (!canLeave("放弃尚未提交的修改并查看世界观草稿？")) return;
+        setDraft("world-draft", await readDraft("world-draft"));
+        focusTarget = el("draft-title");
+        status("已读取世界观草稿");
+      });
+    el("previous-page").onclick = () =>
+      run(async () => {
+        await loadScenePage(cursorTrail.slice(0, -1));
+        focusTarget = el("scene-index-title");
+        status(`已读取第 ${cursorTrail.length} 页场景`);
+      });
+    el("next-page").onclick = () =>
+      run(async () => {
+        await loadScenePage([...cursorTrail, scenePage.next_cursor]);
+        focusTarget = el("scene-index-title");
+        status(`已读取第 ${cursorTrail.length} 页场景`);
+      });
+
+    async function openScene(id, creating = false) {
+      if (sceneId === id || !canLeave("放弃这个场景尚未提交的修改？")) return;
+      const draftView = await readDraft("scene-draft", id);
+      if (creating && !draftView.can_submit) throw Error("当前凭据没有新建场景的权限");
+      setDraft("scene-draft", draftView, id);
+      markScene();
+      el("editing").open = creating;
+      focusTarget = el(creating ? "volume" : "draft-title");
+      status(creating ? "填写场景位置、标题和修改原因后提交" : "已读取场景草稿");
+    }
+
+    el("new-scene").onclick = () => run(() => openScene(crypto.randomUUID(), true));
+    el("field").onchange = () => {
+      if (inScenes()) {
+        drawReading();
+        return;
+      }
+      const next = el("field").value;
+      el("field").value = worldField;
+      if (!canLeave("放弃这个条目尚未提交的修改？")) return;
+      el("field").value = worldField = next;
+      resetEditor();
+      draw();
+    };
+    async function navigate(ref, paragraph) {
+      if (!canLeave("放弃尚未提交的修改并切换版本？")) return;
+      view = await readDraft(kind, sceneId, ref);
+      resetEditor();
+      draw();
+      focusTarget = ref && !el("previous").disabled ? el("previous") : el("draft-title");
+      if (paragraph !== undefined) focusParagraph(paragraph);
+      status(ref ? "已读取历史修订" : "已读取最新版");
+    }
+    el("previous").onclick = () => run(() => navigate(view.draft.prior_ref));
+    el("latest").onclick = () => run(() => navigate());
+
+    function sceneChanges() {
+      const changes = {};
+      const fields = view.draft?.fields;
+      if (!fields || placementChanged()) {
+        const volume = el("volume").valueAsNumber;
+        const chapter = el("chapter").valueAsNumber;
+        const position = el("position").valueAsNumber;
+        if ([volume, chapter, position].some((number) => !Number.isInteger(number) || number < 1 || number > 99999)) {
+          throw Error("卷号、章号和场景序号须为 1 至 99999 的整数");
+        }
+        const savedTitle = fields?.placement?.title;
+        const rawTitle = el("scene-title").value;
+        const title = savedTitle && rawTitle === titleInputValue(savedTitle) ? savedTitle : rawTitle;
+        if (!title.trim() || [...title].length > 128) throw Error("请填写场景标题，最多 128 字符");
+        changes.placement = { volume, chapter, position, title };
+      }
+      for (const [key, id] of [["scene_text", "body"], ["editor_note", "scene-note"]]) {
+        const value = el(id).value;
+        if (value === editorValue(fields?.[key])) continue;
+        const limit = key === "editor_note" ? 16000 : 8000;
+        if (!value || [...value].length > limit) throw Error(`${sceneFields[key]}须为 1 至 ${limit} 字符`);
+        changes[key] = value;
+      }
+      return changes;
+    }
+
+    function backupText(changes) {
+      if (!inScenes()) return el("body").value;
+      if (changes.annotation?.action === "add") {
+        const { paragraph, message } = changes.annotation;
+        return `${paragraphLabel(paragraph)}（原版本）\n${paragraphs()[paragraph]}\n\n批注内容\n${message}`;
+      }
+      if (changes.annotation?.action === "resolve") return `待解决的批注\n${resolving.message}`;
+      const parts = [];
+      if (changes.placement) {
+        parts.push(`${locationLabel(changes.placement)} · ${changes.placement.title}`);
+      }
+      for (const [key, label] of Object.entries(sceneFields)) {
+        if (key in changes) parts.push(`${label}\n${changes[key]}`);
+      }
+      return parts.join("\n\n");
+    }
+
+    el("submit").onclick = () =>
+      run(async () => {
+        const reason = el("reason").value.trim();
+        let changes;
+        if (inScenes()) {
+          if (!reason) throw Error("请填写修改原因");
+          changes = sceneChanges();
+          if (!Object.keys(changes).length) throw Error("场景内容尚未修改");
+        } else {
+          const raw = el("body").value;
+          if (!raw.trim() || !reason) throw Error("请填写内容和修改原因");
+          if (raw === editorValue(view.draft?.fields[worldField])) throw Error("条目内容尚未修改");
+          changes = { [worldField]: worldField === "resource_plan" ? JSON.parse(raw) : raw };
+        }
+        await submitChanges(changes, reason);
+      });
+
+    function requireAnnotationSubmit() {
+      if (!editableDraft()) throw Error("请从可编辑的最新版提交批注。");
+      if (editorDirty() || !el("buffer").hidden) {
+        throw Error("请先提交或撤销当前场景修改，再提交段落批注。");
+      }
+    }
+
+    el("annotation-paragraph").onchange = drawAnnotationPreview;
+    el("annotation-add").onsubmit = (event) => {
+      event.preventDefault();
+      run(async () => {
+        requireAnnotationSubmit();
+        const value = el("annotation-paragraph").value;
+        const paragraph = Number(value);
+        const message = el("annotation-message").value;
+        if (value === "" || paragraphs()[paragraph] === undefined) throw Error("请选择正文段落。");
+        if (!message.trim() || [...message].length > 1000) throw Error("批注内容须为 1 至 1000 字符。");
+        await submitChanges({ annotation: { action: "add", paragraph, message } }, "新增段落批注");
+      });
+    };
+    el("annotation-resolve").onsubmit = (event) => {
+      event.preventDefault();
+      run(async () => {
+        requireAnnotationSubmit();
+        const reason = el("annotation-reason").value.trim();
+        if (!reason) throw Error("请填写批注的处理说明。");
+        const { annotation_id } = resolving;
+        await submitChanges({ annotation: { action: "resolve", annotation_id } }, reason);
+      });
+    };
+    el("annotation-cancel").onclick = () => {
+      clearResolution();
+      drawAnnotationResolution();
+      el("annotation-title").focus();
+    };
+
+    async function submitChanges(changes, reason) {
+      const annotation = changes.annotation;
+      const input = {
+        world_ref: view.world_ref,
+        expected_ref: view.revision_ref,
+        changes,
+        reason,
+      };
+      if (inScenes()) input.scene_id = sceneId;
+      if (view.world_changed) {
+        if (!el("world-ok").checked) throw Error("请先核对新的世界版本");
+        input.reviewed_draft_world_ref = view.draft.world_ref;
+      }
+      const signature = JSON.stringify(input);
+      if (pending?.signature !== signature) pending = { signature, id: crypto.randomUUID() };
+      try {
+        await call(kind, "submit", { ...input, idempotency_key: pending.id });
+      } catch (err) {
+        if (!["HEAD_CONFLICT", "DRAFT_VERSION_CONFLICT", "DRAFT_WORLD_REVIEW_REQUIRED"].includes(err.message)) {
+          if (annotation && annotationErrors[err.message]) throw Error(annotationErrors[err.message]);
+          throw err;
+        }
+        const previousBackup = el("mine").textContent;
+        const backup = `修改原因「${reason}」\n${backupText(changes)}`;
+        el("mine").textContent = previousBackup ? `${previousBackup}\n\n---\n\n${backup}` : backup;
+        conflict = annotation?.action ?? "edit";
+        el("buffer-label").textContent = annotation
+          ? "源版本已变化，待提交的批注和处理说明已保留。"
+          : "源版本已变化。你的改稿仍在下方，可与最新原文对照。";
+        el("rebase").textContent = annotation ? "载入最新版并核对批注" : "以最新版为基础继续编辑";
+        el("buffer").hidden = false;
+        el("rebase").hidden = false;
+        el("editing").hidden = true;
+        el("world-ok").disabled = true;
+        el("previous").disabled = true;
+        el("latest").disabled = true;
+        focusTarget = el("rebase");
+        try {
+          view = await readDraft(kind, sceneId);
+          draw();
+        } catch (readError) {
+          if (inScenes()) drawAnnotations();
+          status(`提交遇到版本冲突，读取最新版失败（${readError.message}）。输入已保留。`);
+          return;
+        }
+        status("提交遇到版本冲突，请核对最新内容");
+        return;
+      }
+      try {
+        view = await readDraft(kind, sceneId);
+      } catch (err) {
+        status(`已保存修订，重新读取失败（${err.message}）。可重试提交以重新读取。`);
+        return;
+      }
+      if (annotation?.action === "add") el("annotation-message").value = "";
+      if (annotation?.action === "resolve") clearResolution();
+      resetEditor({ keepAnnotations: true });
+      el("editing").open = false;
+      draw();
+      focusTarget = el(annotation ? "annotation-title" : "draft-title");
+      if (inScenes()) {
+        try {
+          await loadScenePage([null]);
+        } catch (err) {
+          status(`已保存场景修订，刷新目录失败（${err.message}）`);
+          return;
+        }
+      }
+      const message = annotation?.action === "add" ? "已添加段落批注" : "已解决段落批注";
+      status(annotation ? message : "提交成功，已生成新修订");
+    }
+
+    el("rebase").onclick = () =>
+      run(async () => {
+        view = await readDraft(kind, sceneId);
+        if (conflict === "add" || conflict === "resolve") {
+          const reselect = conflict === "add";
+          resetEditor({ keepAnnotations: true });
+          draw();
+          const picker = el("annotation-paragraph");
+          focusTarget = reselect
+            ? (picker.disabled ? el("annotation-title") : picker)
+            : el(resolving ? "annotation-reason" : "annotation-title");
+          status(reselect ? "已载入最新版，请重新选择段落。" : "已载入最新版，请核对批注与处理说明。");
+          return;
+        }
+        conflict = false;
+        pending = null;
+        draw();
+        el("rebase").hidden = true;
+        el("editing").open = true;
+        focusTarget = el("editing").hidden ? el("draft-title") : el(inScenes() ? "volume" : "body");
+        status("输入框已载入最新版。可从下方自己的旧改稿中选取要保留的文字。");
+      });
+    document.addEventListener("DOMContentLoaded", () => {
+      window.NovelAuthorShell?.mount({
+        openHome: () => run(async () => {
+          if (worldAccess.world || worldAccess.belief) await openWorldLookup();
+          else showDeskPanel("shell");
+        }),
+      });
+    });
+  </script>
+</html>

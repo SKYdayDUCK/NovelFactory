@@ -640,6 +640,9 @@
           "minItems": 0,
           "maxItems": 200
         },
+        "author_draft_ref": {
+          "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/ArtifactRef"
+        },
         "agent_output_ref": {
           "oneOf": [
             {

@@ -11,6 +11,7 @@ import threading
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 from collections import OrderedDict, deque
 from copy import deepcopy
+from heapq import merge, nsmallest
 from time import monotonic
 from uuid import UUID, uuid4, uuid5
 
@@ -26,7 +27,7 @@ from novel_factory.domain.world import (
     state_at,
 )
 
-from .query_policy import check_profile
+from .query_policy import check_profile, check_view_capabilities
 from .semantic_dependencies import record_query
 
 
@@ -151,7 +152,8 @@ class WorldQueryService:
             value = strict_json_loads(urlsafe_b64decode(cursor.encode('ascii')))
         except Exception as exc:
             raise DomainError('INVALID_ARGUMENT', 'Invalid query cursor') from exc
-        _require(set(value) == {'world_ref', 'offset', 'signature'}, 'INVALID_ARGUMENT', 'Invalid cursor fields')
+        _require(isinstance(value, dict) and value.keys() == {'world_ref', 'offset', 'signature'},
+                 'INVALID_ARGUMENT', 'Invalid cursor fields')
         validate_contract('WorldRef', value['world_ref'])
         _require(type(value['offset']) is int and 0 <= value['offset'] <= self.max_scan,
                  'INVALID_ARGUMENT', 'Cursor offset is outside the scan budget')
@@ -162,11 +164,152 @@ class WorldQueryService:
 
     def _query_signature(self, principal, request):
         return fingerprint({'principal': principal.principal_id, 'grant': principal.grant_id,
-                            **{key: request[key] for key in ('task_id', 'generation', 'knowledge_cut', 'subject_time', 'query', 'page_size')}})
+                            **{key: request[key] for key in ('task_id', 'generation', 'knowledge_cut', 'subject_time', 'query', 'page_size')
+                               if key in request}})
 
     def _next_cursor(self, principal, request, wr, offset):
         return urlsafe_b64encode(canonical_bytes({'world_ref': wr, 'offset': offset,
                                                  'signature': self._query_signature(principal, request)})).decode('ascii')
+
+    def _fact_events(self, repo, revision, queries, plane):
+        _require(len(revision['selection']) <= self.max_scan, 'CAPACITY_LIMIT',
+                 'Selected history exceeds the query scan budget')
+        needs_events = (plane in {'WORLD', 'SIMULATION'} and
+                        any(q['kind'] == 'TIMELINE' and 'FACT' in q['entry_kinds']
+                            and q['time_axis'] in {'SOURCE', 'RELEVANT'} for q in queries))
+        if needs_events and revision['selection']:
+            event_ids = [v['event_version_id'] if isinstance(v, dict) else v
+                         for v in revision['selection'].values()]
+            return [row['payload'] for row in repo.many('events', {
+                'work_id': revision['work_id'], 'event_version_id': event_ids})]
+        return []
+
+    @staticmethod
+    def author_branch(repo, desk):
+        branch = repo.one('branches', {'work_id': desk.work_id, 'branch_id': desk.branch_id})
+        _require(branch and branch['kind'] != 'SIMULATION', 'VIEW_DENIED',
+                 'Simulation facts require a simulation view')
+        return branch
+
+    def _author_revision(self, repo, desk, fixed, page_key=None, *, timeline_subjects=None, include_cognitions=False):
+        branch = self.author_branch(repo, desk)
+        wr = fixed or {'work_id': desk.work_id, 'branch_id': desk.branch_id,
+                       'world_revision_id': branch['head_revision_id']}
+        _require((wr['work_id'], wr['branch_id']) == (desk.work_id, desk.branch_id),
+                 'VIEW_DENIED', 'World revision unavailable')
+        projections = self.kernel.author_projections
+        page = projections.sample_page(repo, wr, page_key) if page_key is not None else None
+        sample = (projections.sample(self.kernel, repo, wr, timeline_subjects=timeline_subjects,
+                                     include_cognitions=include_cognitions) if page is None else None)
+        return wr, page, sample
+
+    @staticmethod
+    def _author_subject(entity):
+        return {key: entity[key] for key in ('entity_id', 'name', 'entity_kind')}
+
+    def author_subjects(self, desk, search, world_ref):
+        needle = search.strip().casefold()
+        projections = self.kernel.author_projections
+        with self.kernel.db.uow(write=False, repeatable_read=True) as repo:
+            grant = desk.authorize(repo)
+            _require('WORLD' in grant['planes'], 'VIEW_DENIED', 'World subjects require world access')
+            key = ('SUBJECTS', desk.principal.grant_id, grant['epoch'], needle)
+            wr, cached, sample = self._author_revision(repo, desk, world_ref, key, timeline_subjects=())
+        if cached is not None:
+            self._recheck_author_grant(desk, grant)
+            return json.loads(cached)
+        revision = projections.finish(self.kernel, sample)
+        matches = (entity for entity in revision['snapshot']['entities'].values()
+                   if needle in entity['name'].casefold() or needle in entity['entity_id'])
+        page = nsmallest(51, matches, key=lambda entity: (entity['name'].casefold(), entity['entity_id']))
+        subjects = [self._author_subject(entity) for entity in page[:50]]
+        self._recheck_author_grant(desk, grant)
+        result = {'world_ref': wr, 'subjects': subjects, 'more': len(page) > 50}
+        if 'author_page_witness' in revision:
+            if not needle:
+                projections.remember_world_timeline(wr, revision, [subject['entity_id'] for subject in subjects])
+            projections.remember_page(wr, key, revision, canonical_bytes(result))
+        return result
+
+    def _recheck_author_grant(self, desk, grant):
+        with self.kernel.db.uow(write=False) as repo:
+            current = desk.authorize(repo)
+            _require(current['epoch'] == grant['epoch'], 'VIEW_DENIED', 'Author grant changed during reading')
+
+    def author_view(self, desk, request):
+        """Read accepted facts without creating a synthetic production task."""
+        principal = desk.principal
+        plane = request['knowledge_cut']['plane']
+        kind = request['query']['kind']
+        _require((plane == 'WORLD' and kind in {'TIMELINE', 'NEIGHBORHOOD'})
+                 or (plane == 'BELIEF' and kind == 'TIMELINE'),
+                 'VIEW_DENIED', 'Author world view supports world facts, relationships and licensed beliefs')
+        cursor = self._cursor(principal, request)
+        projections = self.kernel.author_projections
+        with self.kernel.db.uow(write=False, repeatable_read=True) as repo:
+            grant = desk.authorize(repo)
+            _require(plane in grant['planes'], 'VIEW_DENIED', 'Knowledge plane is outside this author grant')
+            check_view_capabilities(grant, plane, kind)
+            _require(plane != 'BELIEF' or grant['actor_id'] is None
+                     or request['knowledge_cut']['actor_id'] == grant['actor_id'],
+                     'VIEW_DENIED', 'Actor view is outside this grant')
+            self._time_check({'grant': grant}, request['subject_time'])
+            fixed = request.get('world_ref')
+            if cursor:
+                _require(fixed is None or fixed == cursor['world_ref'], 'INVALID_ARGUMENT',
+                         'Cursor belongs to another world revision')
+                fixed = cursor['world_ref']
+            key = (('GRAPH', principal.grant_id, grant['epoch'], self.max_response_bytes, fingerprint(request))
+                   if kind == 'NEIGHBORHOOD' else None)
+            view = request['query']
+            timeline_subjects = None
+            if plane == 'WORLD' and kind == 'TIMELINE':
+                includes_assertions = 'STATE_ASSERTION' in view['entry_kinds'] and view['time_axis'] in {'VALID', 'RELEVANT'}
+                timeline_subjects = tuple(sorted(set(view['subject_ids']))) if includes_assertions else ()
+            wr, cached, sample = self._author_revision(repo, desk, fixed, key, timeline_subjects=timeline_subjects)
+            events = []
+            if (plane == 'WORLD' and kind == 'TIMELINE' and 'FACT' in view['entry_kinds']
+                    and view['time_axis'] in {'SOURCE', 'RELEVANT'}):
+                events = repo.author_timeline_events(wr, view['subject_ids'], request['subject_time'], self.max_scan + 1)
+                _require(len(events) <= self.max_scan, 'CAPACITY_LIMIT', 'Narrow the subjects or story interval')
+        if cached is not None:
+            self._recheck_author_grant(desk, grant)
+            return json.loads(cached)
+        revision = projections.finish(self.kernel, sample)
+        if plane == 'BELIEF':
+            actor = revision['snapshot']['entities'].get(request['knowledge_cut']['actor_id'])
+            _require(actor and actor['entity_kind'] == 'CHARACTER', 'VIEW_DENIED', 'Actor view unavailable')
+        packet = {'revision': revision, 'read_cut': {'world_ref': wr}, 'events': events,
+                  'principal': principal, 'grant': grant}
+        query = {**request, 'read_contract': {'process_policy': 'ALLOW_PARTIAL'}}
+        offset = cursor['offset'] if cursor else 0
+        if kind == 'NEIGHBORHOOD':
+            payload = self._graph(packet, query, offset, bounded_author_view=True)
+        else:
+            payload = self._timeline(packet, query, None, offset, include_epistemic_mode=True)
+        result = {'world_ref': wr, 'payload': payload}
+        if plane == 'BELIEF' and grant['actor_id'] == request['knowledge_cut']['actor_id']:
+            result['actor'] = self._author_subject(actor)
+        if plane == 'WORLD':
+            if kind == 'NEIGHBORHOOD':
+                subject_ids = set(view['seed_ids'])
+                for relation in payload['relations']:
+                    subject_ids.update((relation['subject_id'], relation['object_value']['entity_id']))
+            else:
+                subject_ids = set(view['subject_ids'])
+                for entry in payload['entries']:
+                    subject_ids.update(entry['subject_ids'])
+            entities = revision['snapshot']['entities']
+            result['subjects'] = [self._author_subject(entities[subject])
+                                  for subject in sorted(subject_ids) if subject in entities]
+        encoded = canonical_bytes(result)
+        _require(len(encoded) <= self.max_response_bytes, 'CAPACITY_LIMIT', 'Query response budget exceeded')
+        self._recheck_author_grant(desk, grant)
+        if key is not None:
+            projections.remember_page(wr, key, revision, encoded)
+        if timeline_subjects is not None:
+            projections.remember_world_timeline(wr, revision, timeline_subjects)
+        return deepcopy(result)
 
     def _sample(self, principal, request, *, compile_context=False, cursor=None):
         with self.kernel.db.uow(write=False, repeatable_read=True) as repo:
@@ -196,18 +339,8 @@ class WorldQueryService:
             # already materialized immutable revision projection. Only a FACT
             # timeline requires the selected event bodies. QueryBatch gets the
             # same fixed cut and needs bodies iff at least one item needs them.
-            _require(len(revision['selection']) <= self.max_scan, 'CAPACITY_LIMIT',
-                     'Selected history exceeds the P1 query scan budget')
             queries = [request['query']] if 'query' in request else [item['query'] for item in request.get('items', [])]
-            needs_events = (not compile_context and plane in {'WORLD', 'SIMULATION'} and
-                            any(q['kind'] == 'TIMELINE' and 'FACT' in q['entry_kinds']
-                                and q['time_axis'] in {'SOURCE', 'RELEVANT'} for q in queries))
-            events = []
-            if needs_events:
-                selected = revision['selection'].values()
-                event_ids = [v['event_version_id'] if isinstance(v, dict) else v for v in selected]
-                if event_ids:
-                    events = repo.many('events', {'work_id': wr['work_id'], 'event_version_id': event_ids})
+            events = self._fact_events(repo, revision, [] if compile_context else queries, plane)
             plans = None
             refs = []
             if plane == 'PLAN':
@@ -236,7 +369,7 @@ class WorldQueryService:
                         'read_cut_id': _id(), 'interpretation_ref': revision['interpretation_ref']}
             validate_contract('ResolvedReadCut', read_cut, '2.1')
             return {'task': task, 'grant': grant, 'spec': spec, 'revision': revision, 'branch': branch,
-                    'read_cut': read_cut, 'events': [row['payload'] for row in events],
+                    'read_cut': read_cut, 'events': events,
                     'plans': plans, 'manifest': manifest, 'indexes': indexes}
 
     def _delivery_check(self, principal, request, packet, observations):
@@ -354,7 +487,7 @@ class WorldQueryService:
         wanted = subject_time['interval']
         return point_key(lo) < point_key(wanted['end']) and point_key(hi) >= point_key(wanted['start'])
 
-    def _timeline(self, packet, request, handle, offset):
+    def _timeline(self, packet, request, handle, offset, *, include_epistemic_mode=False):
         cut = request['knowledge_cut']; plane = cut['plane']; query = request['query']
         subjects = set(query['subject_ids']); snapshot = packet['revision']['snapshot']; wr = packet['read_cut']['world_ref']
         entries = []
@@ -404,7 +537,10 @@ class WorldQueryService:
                 entries.append({'entry_id': cognition['record_id'], 'entry_kind': entry_kind, 'world_ref': wr,
                                 'source': source, 'source_story_time': source_time, 'target_time': None, 'valid_time': None,
                                 'subject_ids': [cognition.get('subject_id', cut['actor_id'])],
-                                'safe_summary': cognition['statement'], 'evidence_refs': deepcopy(allowed)})
+                                'safe_summary': cognition['statement'],
+                                'evidence_refs': deepcopy(allowed)})
+                if include_epistemic_mode and 'epistemic_mode' in cognition:
+                    entries[-1]['epistemic_mode'] = cognition['epistemic_mode']
         elif plane in {'WORLD', 'SIMULATION'}:
             if 'FACT' in query['entry_kinds'] and axis in {'SOURCE', 'RELEVANT'}:
                 for event in packet['events']:
@@ -420,7 +556,10 @@ class WorldQueryService:
                                     'safe_summary': '已接受事件；效果类型：' + ','.join(sorted({e['kind'] for e in event['effects']})) if event['effects'] else '已接受无状态效果的事件',
                                     'evidence_refs': [{'kind': 'EVENT', 'world_ref': wr, 'event_ref': reference}]})
             if 'STATE_ASSERTION' in query['entry_kinds'] and axis in {'VALID', 'RELEVANT'}:
-                for relation in snapshot['relations']:
+                grouped = packet['revision'].get('relations_by_subject')
+                candidates = (snapshot['relations'] if grouped is None
+                              else (row for subject in subjects for row in grouped.get(subject, ())))
+                for relation in candidates:
                     if relation['subject_id'] not in subjects or relation['plane'] != 'WORLD' or relation['origin']['kind'] != 'RECORD':
                         continue
                     if not self._time_matches(None, relation['valid_time'], request['subject_time']):
@@ -450,44 +589,71 @@ class WorldQueryService:
         if cursor:
             coverage = 'PARTIAL'
         for entry in page:
-            validate_contract('TemporalEntry', entry, '2.1')
+            validate_contract('TemporalEntry', entry, 'workspace' if include_epistemic_mode else '2.1')
         if query['kind'] == 'PLAN_DEPENDENTS':
             return {'kind': 'PLAN_DEPENDENTS', 'plans': page, 'coverage': coverage, 'next_cursor': cursor}
         return {'kind': 'TIMELINE', 'entries': page, 'coverage': coverage,
                 'unresolved_ranges': [request['subject_time']] if coverage == 'PARTIAL' and plane != 'BELIEF' else [], 'next_cursor': cursor}
 
-    def _graph(self, packet, request, offset):
+    def _graph(self, packet, request, offset, *, bounded_author_view=False):
         _require(request['subject_time']['kind'] == 'POINT', 'INVALID_ARGUMENT', 'P1 graph paths require one exact story point')
         _require(request['knowledge_cut']['plane'] in {'WORLD', 'SIMULATION'}, 'VIEW_DENIED', 'Graph view is unavailable for this knowledge plane')
         query = request['query']; snapshot = packet['revision']['snapshot']; at = request['subject_time']['at']
+        bidirectional = query.get('direction') == 'BOTH'
+        _require(not bidirectional or bounded_author_view, 'VIEW_DENIED',
+                 'Incoming relationships require a full-story author desk')
         predicates = {ALIASES.get(p, p) for p in query['predicates']}
         _require(predicates <= PREDICATES.keys(), 'INVALID_ARGUMENT', 'Unknown graph predicate')
         relations = snapshot['relations']
-        _require(len(relations) <= self.max_scan, 'CAPACITY_LIMIT', 'Graph scan budget exceeded')
-        selected = [r for r in relations if r['plane'] == 'WORLD' and r['predicate'] in predicates
-                    and r['object_value']['kind'] == 'ENTITY' and contains(r['valid_time'], at)]
-        adjacency = {}
-        for rel in selected:
-            adjacency.setdefault(rel['subject_id'], []).append(rel)
+        _require(bounded_author_view or len(relations) <= self.max_scan, 'CAPACITY_LIMIT', 'Graph scan budget exceeded')
+        def matches(rel):
+            return (rel['plane'] == 'WORLD' and rel['predicate'] in predicates
+                    and rel['object_value']['kind'] == 'ENTITY' and contains(rel['valid_time'], at))
+
+        grouped = packet['revision'].get('relations_by_subject')
+        relation_id = lambda row: row['relation_id']
+        if grouped is None:
+            adjacency = {}
+            for rel in relations:
+                if matches(rel):
+                    subject, target = rel['subject_id'], rel['object_value']['entity_id']
+                    adjacency.setdefault(subject, []).append(rel)
+                    if bidirectional and target != subject:
+                        adjacency.setdefault(target, []).append(rel)
+
+            def adjacent(node):
+                return iter(sorted(adjacency.get(node, ()), key=relation_id))
+        else:
+            incoming = packet['revision'].get('relations_by_target') if bidirectional else None
+
+            def adjacent(node):
+                candidates = grouped.get(node, ())
+                if incoming is not None:
+                    candidates = merge(candidates, incoming.get(node, ()), key=relation_id)
+                return (rel for rel in candidates if matches(rel))
+
         queue = deque((s, 0) for s in query['seed_ids']); visited = set(query['seed_ids']); edge_ids = set(); edges = []
-        truncated = False; evaluated = True
+        # Scope frontiers cover each visited source's outgoing edges. Even when
+        # those are complete, there may be unevaluated sources outside the slice.
+        truncated = False; evaluated = not bidirectional
         while queue:
             node, depth = queue.popleft()
             evaluated &= self._covered(packet, node, request['subject_time'])
+            candidates = adjacent(node)
             if depth == query['max_hops']:
-                if adjacency.get(node):
+                if any(rel['relation_id'] not in edge_ids for rel in candidates):
                     truncated = True
                 continue
-            for rel in sorted(adjacency.get(node, []), key=lambda r: r['relation_id']):
+            for rel in candidates:
                 if rel['relation_id'] not in edge_ids:
                     if len(edges) >= query['max_edges']:
                         truncated = True; break
                     edges.append(rel); edge_ids.add(rel['relation_id'])
-                target = rel['object_value']['entity_id']
+                target = rel['object_value']['entity_id'] if rel['subject_id'] == node else rel['subject_id']
                 if target not in visited:
                     visited.add(target); queue.append((target, depth + 1))
-            if len(edges) >= query['max_edges'] and queue:
-                truncated = True; break
+            if truncated and len(edges) >= query['max_edges']:
+                break
         if request['read_contract']['process_policy'] == 'REQUIRE_EVALUATED' and not evaluated:
             raise DomainError('PROCESS_NOT_EVALUATED', 'Graph scope is not evaluated in this revision', True, 'WAIT')
         # With incomplete process coverage return visible candidates, never a

@@ -214,6 +214,11 @@ def record_plan(repo, revision, task, binding, plan, head_id):
                 keys.add(slot(condition['account_id'], 'resource:' + condition['resource_id'] + ':' + condition['unit']))
             elif kind in {'ENTITY_ACTIVE', 'STATE_EQUALS'}:
                 keys.add(slot(condition['subject_id'], condition.get('predicate', 'lifecycle')))
+            elif kind == 'BELIEF_EQUALS':
+                key = slot(condition['subject_id'], condition['predicate'])
+                keys.update((key, 'belief:' + condition['actor_id'] + ':' + key))
+            elif kind == 'RULE_IN_FORCE':
+                keys.add(slot(condition['subject_id'], 'governed_by'))
     return record_observation(repo, task['task_id'], task['generation'], revision, keys,
                               {'origin': 'PLAN_BINDING', 'plan_node_refs': sorted(ids),
                                'plan_ref': binding['plan_ref'], 'evidence_refs': [binding['plan_ref']]}, head_id=head_id)

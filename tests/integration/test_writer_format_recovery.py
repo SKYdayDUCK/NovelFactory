@@ -143,6 +143,40 @@ def test_failed_writer_derivation_preserves_history_budget_and_normal_acceptance
         assert verify_derived_writer_result(kernel, repo, gateway, task)[1]["text"] == "北窗的雨声很轻。"
 
 
+@pytest.mark.parametrize("settle_first", [True, False])
+def test_recovered_writer_survives_original_invoice(kernel_env, monkeypatch, settle_first):
+    from novel_factory.application.provider_evidence import reconcile_invoice
+    from novel_factory.application.postpaid_delivery import _verify_invoice_state
+
+    kernel = kernel_env["kernel"]
+    fixture, gateway, calls, _, kwargs = _failed_writer(kernel, monkeypatch)
+    wr, owner = fixture["world_ref"], fixture["principal"]
+    before = _history(kernel, gateway, kwargs["task_id"])
+    call, usage = before["call"], before["audit"]["payload"]["usage"]
+
+    def settle():
+        invoice = reconcile_invoice(kernel, owner, wr["work_id"], wr["branch_id"], call["attempt_id"],
+            receipt_id=call["provider_receipt"], currency=before["budget"]["currency"], amount="0.01",
+            tokens=usage["input_tokens"] + usage["output_tokens"], document_sha256="a" * 64)
+        assert invoice["state"] == "FAILED"
+
+    if settle_first:
+        settle()
+    recover_writer_format(kernel, gateway, owner, wr, **kwargs, apply=True)
+    if not settle_first:
+        settle()
+    with kernel.db.uow(write=False) as repo:
+        task = repo.one("tasks", {"task_id": kwargs["task_id"]})
+        assert verify_derived_writer_result(kernel, repo, gateway, task)[1]["text"] == "北窗的雨声很轻。"
+        settled = repo.one("call_attempts", {"attempt_id": call["attempt_id"]})
+        for mismatch in ({"actual_amount": 999}, {"attempt_id": str(uuid4())}):
+            with pytest.raises(DomainError) as rejected:
+                _verify_invoice_state(repo, task, {**settled, **mismatch},
+                                      before["audit"]["payload"], settled["actual_tokens"])
+            assert rejected.value.code == "CALL_RECONCILIATION_REQUIRED"
+    assert len(calls) == 1
+
+
 @pytest.mark.parametrize("fault", ["board", "generation", "authority", "epoch", "missing_wire", "foreign_scene"])
 def test_failed_writer_derivation_rejects_changed_qualification(kernel_env, monkeypatch, fault):
     kernel = kernel_env["kernel"]

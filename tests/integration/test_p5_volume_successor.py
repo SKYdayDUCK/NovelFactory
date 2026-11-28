@@ -170,7 +170,7 @@ def test_publication_starts_and_saves_one_planner(kernel_env, disposition):
             assert (
                 repo.one(
                     "selections",
-                    {"work_id": work, "selection_kind": plans.selection_key(target["volume_id"])},
+                    {"work_id": work, "selection_kind": plans.branch_selection_key(live["world_ref"], target["volume_id"])},
                 )["artifact_ref"]
                 == reference
             )

@@ -125,7 +125,7 @@ def _plan_turn(kernel, gateway, repo, owner, wr, cursor, key, source, completion
         "STALE_PLAN",
         "Frozen prefix no longer matches current head",
     )
-    previous_plan = _selected(repo, work, PlanningService.selection_key(checkpoint["volume_id"]))
+    previous_plan = PlanningService(kernel).selected_plan(repo, wr, checkpoint["volume_id"])
     require(previous_plan, "STALE_PLAN", "Previous selected plan is unavailable")
     previous = kernel.artifact(repo, previous_plan, work, kind="PLAN_REVISION")["payload"]
     design = kernel.artifact(repo, source["design_ref"], work, kind="INITIAL_STORY_DESIGN")[
@@ -334,7 +334,8 @@ def advance_idea_planning(kernel, gateway, controller, work, branch):
         wr = kernel.head(repo, work, branch)
         source = kernel._prior(repo, owner, work, "P6_IDEA_PROVENANCE", "initial", {})
         require(source, "VIEW_DENIED", "Generated planning requires a matching native intake")
-        key = cursor["run_id"] + ":" + str(cursor["chapter_count"])
+        selected_plan = PlanningService(kernel).selected_plan(repo, wr, cursor["final_volume_id"])
+        key = rolling.continuation_key(kernel, repo, owner, wr, cursor, completion["decision_ref"], selected_plan)
         if kernel._prior(repo, owner, work, "P6_NEXT_PLAN_BLOCKED", key, {}):
             return None
         bound = kernel.in_transaction(repo)

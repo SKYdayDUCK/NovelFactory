@@ -9,6 +9,7 @@ import pytest
 
 from novel_factory.application.narrative import NarrativeService
 from novel_factory.application.planning import PlanningService
+from novel_factory.application.world_drafts import FULL_STORY, WorldDraftService
 from novel_factory.contracts.registry import validate_contract
 from novel_factory.domain.errors import DomainError
 from novel_factory.domain.reconciliation import span_for
@@ -61,6 +62,46 @@ def draft_for(k, f, text, *, deltas=(), **scene_options):
     ref = NarrativeService(k).store_draft(item["writer"], item["task"]["task_id"], item["task"]["generation"],
         item["scene_ref"], text, "draft:" + item["task"]["task_id"], declared_important_deltas=list(deltas))
     return {**item, "draft_ref": ref, "text": text}
+
+
+def test_stage_exact_author_scene_under_writer_assignment(kernel_env):
+    kernel = kernel_env["kernel"]
+    fixture = arrange(kernel)
+    world = fixture["world_ref"]
+    owner = fixture["principal"]
+    manuscript = scene_for(kernel, fixture)
+    scene_ref = manuscript["scene_ref"]
+    scene_id = manuscript["scene"]["scene_contract"]["scene_id"]
+    author = kernel.issue_grant(owner, world["work_id"], role_id="author_agent", branch_ids=[world["branch_id"]],
+        capabilities=["READ", "ARTIFACT_WRITE"], planes=["PLAN"], max_story_time=FULL_STORY)["principal"]
+    desk = WorldDraftService(kernel, author, world["work_id"], world["branch_id"])
+    text = "山雨停在窗外。\n石阶上还存着水。"
+    source = desk.submit(world, None, {
+        "scene_text": text, "placement": {"volume": 1, "chapter": 1, "position": 1, "title": "山雨"},
+    }, "作者提交原稿", "author-source-draft", scene_id=scene_id)["revision_ref"]
+    service = NarrativeService(kernel)
+    writer = manuscript["writer"]
+    with pytest.raises(DomainError) as denied:
+        service.store_author_draft(writer, manuscript["task"]["task_id"], manuscript["task"]["generation"],
+                                   scene_ref, source, "unbound-source")
+    assert denied.value.code == "VIEW_DENIED"
+    task = task_for(kernel, fixture, writer, [scene_ref, fixture["plan_ref"], source],
+                    story_time=manuscript["scene"]["scene_contract"]["story_interval"]["end"])
+    PlanningService(kernel).bind_task_for_controller(owner, task["task_id"], task["generation"], fixture["plan_ref"],
+        manuscript["scene"]["plan_node_ids"], "bind-writer-author-source")
+    with pytest.raises(DomainError) as altered:
+        service.store_draft(writer, task["task_id"], task["generation"], scene_ref, "其他正文", "altered-source",
+                            author_draft_ref=source)
+    assert altered.value.code == "INVALID_EVIDENCE"
+    args = (writer, task["task_id"], task["generation"], scene_ref, source, "assigned-source")
+    ref = service.store_author_draft(*args)
+    assert service.store_author_draft(*args) == ref
+    draft = service.load_draft(owner, world["work_id"], ref)
+    assert draft["author_draft_ref"] == source and draft["title"] == "山雨"
+    with kernel.db.uow(write=False) as repo:
+        assert repo.one("selections", {"work_id": world["work_id"], "selection_kind": "NARRATIVE_SCENE:" + scene_id}) is None
+        event = repo.one("outbox", {"topic": "narrative.draft", "aggregate_id": ref["artifact_revision_id"]})
+        assert event["payload"]["author_draft_ref"] == source
 
 
 def extract(k, f, item, assertions):

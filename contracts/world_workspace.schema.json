@@ -1,0 +1,471 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://novel-factory.example/contracts/workspace/world_workspace.schema.json",
+  "title": "NovelFactory world workspace extensions",
+  "description": "Extends active R1 author workspace and canonical event writes. Archived temporal 2.1 tools and examples keep their original contracts.",
+  "$defs": {
+    "EntityRegistration": {
+      "type": "object",
+      "properties": {
+        "entity_id": {
+          "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/UUID"
+        },
+        "entity_kind": {
+          "enum": [
+            "ITEM",
+            "CHARACTER",
+            "REGION",
+            "ORGANIZATION",
+            "RESOURCE",
+            "ACCOUNT",
+            "CONTAINER",
+            "BATCH",
+            "KNOWLEDGE",
+            "KNOWLEDGE_CARRIER",
+            "PROCESS"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "\\S",
+          "not": {
+            "pattern": "\\u0000"
+          }
+        }
+      },
+      "required": [
+        "entity_id",
+        "entity_kind",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "EntityRegistrationEffect": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "ENTITY_REGISTER"
+        },
+        "effect_key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 96
+        },
+        "entity": {
+          "$ref": "#/$defs/EntityRegistration"
+        },
+        "source_ref": {
+          "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/ArtifactRef"
+        }
+      },
+      "required": [
+        "kind",
+        "effect_key",
+        "entity",
+        "source_ref"
+      ],
+      "additionalProperties": false
+    },
+    "AcceptedEventR1": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "type": "string",
+          "enum": [
+            "2.1"
+          ]
+        },
+        "occurrence_id": {
+          "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/UUID"
+        },
+        "event_version_id": {
+          "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/UUID"
+        },
+        "effect_group_id": {
+          "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/UUID"
+        },
+        "representation_id": {
+          "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/UUID"
+        },
+        "participants": {
+          "type": "array",
+          "items": {
+            "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/UUID"
+          },
+          "minItems": 0
+        },
+        "causal_parents": {
+          "type": "array",
+          "items": {
+            "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/EventRef"
+          },
+          "minItems": 0
+        },
+        "ruleset_ref": {
+          "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/ArtifactRef"
+        },
+        "adjudication_ref": {
+          "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/ArtifactRef"
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/NormalizedEffect"
+              },
+              {
+                "$ref": "https://novel-factory.example/contracts/2.1/temporal_concurrency.schema.json#/$defs/RelationTransition"
+              },
+              {
+                "$ref": "#/$defs/EntityRegistrationEffect"
+              }
+            ]
+          },
+          "minItems": 0
+        },
+        "engine_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "occurrence_time": {
+          "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/OccurrenceTime"
+        }
+      },
+      "required": [
+        "schema_version",
+        "occurrence_id",
+        "event_version_id",
+        "effect_group_id",
+        "representation_id",
+        "participants",
+        "causal_parents",
+        "ruleset_ref",
+        "adjudication_ref",
+        "effects",
+        "engine_version",
+        "occurrence_time"
+      ],
+      "additionalProperties": false,
+      "description": "R1 normalized event payload; accepted authority still requires branch selection and formal commit. Each legacy/new effect normalizes into one canonical projection slot; duplicates are domain errors."
+    },
+    "WorldChangeSetR1": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "type": "string",
+          "enum": [
+            "2.1"
+          ]
+        },
+        "proposal_id": {
+          "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/UUID"
+        },
+        "input_world_ref": {
+          "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/WorldRef"
+        },
+        "event_candidates": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/AcceptedEvent"
+              },
+              {
+                "$ref": "#/$defs/AcceptedEventR1"
+              }
+            ]
+          },
+          "minItems": 0
+        },
+        "adjudication_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/ArtifactRef"
+          }
+        },
+        "process_advances": {
+          "type": "array",
+          "items": {
+            "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/ProcessAdvance"
+          }
+        },
+        "dependency_fingerprint": {
+          "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/Sha256"
+        },
+        "record_operations": {
+          "type": "array",
+          "items": {
+            "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/RecordSelectionProposal"
+          }
+        },
+        "trigger_evaluations": {
+          "type": "array",
+          "items": {
+            "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/TriggerEvaluation"
+          }
+        },
+        "event_operations": {
+          "type": "array",
+          "items": {
+            "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/EventSelectionOperation"
+          }
+        }
+      },
+      "required": [
+        "schema_version",
+        "proposal_id",
+        "input_world_ref",
+        "event_candidates",
+        "adjudication_refs",
+        "process_advances",
+        "dependency_fingerprint",
+        "record_operations",
+        "trigger_evaluations",
+        "event_operations"
+      ],
+      "additionalProperties": false,
+      "description": "Versioned extension of the same selection/commit mechanism. Runtime relation/state changes are event effects, not arbitrary ASSERTION writes. Existing record operations retain original restricted semantics.",
+      "allOf": [
+        {
+          "anyOf": [
+            {
+              "properties": {
+                "event_candidates": {
+                  "minItems": 1
+                }
+              }
+            },
+            {
+              "properties": {
+                "record_operations": {
+                  "minItems": 1
+                }
+              }
+            },
+            {
+              "properties": {
+                "process_advances": {
+                  "minItems": 1
+                }
+              }
+            },
+            {
+              "properties": {
+                "trigger_evaluations": {
+                  "minItems": 1
+                }
+              }
+            },
+            {
+              "properties": {
+                "event_operations": {
+                  "minItems": 1
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "TemporalEntry": {
+      "type": "object",
+      "properties": {
+        "entry_id": {
+          "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/UUID"
+        },
+        "entry_kind": {
+          "type": "string",
+          "enum": [
+            "FACT",
+            "INTENT",
+            "PREDICTION",
+            "PROMISE",
+            "PLAN",
+            "STATE_ASSERTION",
+            "OBSERVATION",
+            "READER_DISCLOSURE",
+            "LITERARY_NOTE"
+          ]
+        },
+        "world_ref": {
+          "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/WorldRef"
+        },
+        "source": {
+          "$ref": "https://novel-factory.example/contracts/2.1/temporal_concurrency.schema.json#/$defs/TemporalSource"
+        },
+        "source_story_time": {
+          "anyOf": [
+            {
+              "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/OccurrenceTime"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target_time": {
+          "anyOf": [
+            {
+              "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/OccurrenceTime"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "valid_time": {
+          "anyOf": [
+            {
+              "$ref": "https://novel-factory.example/contracts/2.1/temporal_concurrency.schema.json#/$defs/ValidityInterval"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "subject_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/UUID"
+          },
+          "minItems": 1
+        },
+        "safe_summary": {
+          "type": "string",
+          "minLength": 1
+        },
+        "epistemic_mode": {
+          "enum": [
+            "OBSERVED",
+            "HEARD",
+            "INFERRED",
+            "DECIDED"
+          ],
+          "description": "The authorized actor's source of knowledge or decision when this entry is cognitive."
+        },
+        "evidence_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/EvidenceRef"
+          },
+          "minItems": 0
+        }
+      },
+      "required": [
+        "entry_id",
+        "entry_kind",
+        "world_ref",
+        "source",
+        "source_story_time",
+        "target_time",
+        "valid_time",
+        "subject_ids",
+        "safe_summary",
+        "evidence_refs"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "entry_kind": {
+                "const": "FACT"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "source": {
+                "properties": {
+                  "kind": {
+                    "const": "EVENT"
+                  }
+                }
+              },
+              "source_story_time": {
+                "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/OccurrenceTime"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "entry_kind": {
+                "const": "PLAN"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "source": {
+                "properties": {
+                  "kind": {
+                    "const": "PLAN"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ],
+      "description": "Read-only normalization across typed stores. An accepted promise is a fact about speech, not proof of its target outcome. Summary text has no write authority."
+    },
+    "NeighborhoodQuery": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "NEIGHBORHOOD"
+          ]
+        },
+        "seed_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/UUID"
+          },
+          "minItems": 1,
+          "maxItems": 50
+        },
+        "predicates": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "maxItems": 20
+        },
+        "max_hops": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4
+        },
+        "direction": {
+          "enum": [
+            "OUTGOING",
+            "BOTH"
+          ],
+          "description": "Defaults to OUTGOING. A full-story author desk may use BOTH to follow incoming and outgoing edges while preserving stored direction."
+        },
+        "max_edges": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        }
+      },
+      "required": [
+        "kind",
+        "seed_ids",
+        "predicates",
+        "max_hops",
+        "max_edges"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

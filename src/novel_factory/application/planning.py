@@ -7,6 +7,7 @@ still go through Kernel.propose/prepare/accept.
 from __future__ import annotations
 
 from copy import deepcopy
+from functools import partial
 from uuid import uuid4
 
 from novel_factory.application.kernel import require
@@ -19,6 +20,38 @@ from novel_factory.domain.temporal import point_key
 
 def _id():
     return str(uuid4())
+
+
+def require_plan_evidence_planes(grant, plan):
+    needed = set()
+    for node in plan["nodes"]:
+        for condition in node["hard_preconditions"]:
+            if condition["kind"] == "BELIEF_EQUALS":
+                needed.update(("WORLD", "BELIEF"))
+            elif condition["kind"] == "EVENT_BEFORE" or "at" in condition:
+                needed.add("WORLD")
+    require(not needed or (needed <= set(grant["planes"]) and grant["actor_id"] is None),
+            "VIEW_DENIED", "Historical planning checks require access to their evidence planes")
+
+
+def planning_condition_check(repo, revision, conditions):
+    selected = revision["selection"]
+    versions = {
+        condition["event_ref"]["event_version_id"] for condition in conditions
+        if condition["kind"] == "EVENT_BEFORE"
+        and selected.get(condition["event_ref"]["occurrence_id"]) == condition["event_ref"]["event_version_id"]
+    }
+    rows = repo.many("events", {"work_id": revision["work_id"], "event_version_id": versions}) if versions else ()
+    return partial(condition_result, snapshot=revision["snapshot"], selection=selected,
+                   frontiers=revision["frontiers"],
+                   event_times={row["event_version_id"]: row["payload"]["occurrence_time"] for row in rows})
+
+
+def plan_impacts(repo, revision, plan, *, include_declared_blocks=False):
+    evaluate = planning_condition_check(repo, revision, (condition for node in plan["nodes"]
+                                        for condition in node["hard_preconditions"]))
+    return affected_nodes(plan, revision["snapshot"], revision["selection"],
+                          include_declared_blocks=include_declared_blocks, evaluate=evaluate)
 
 
 def validate_task_plan_binding(repo, kernel, task, spec=None):
@@ -40,9 +73,9 @@ def validate_task_plan_binding(repo, kernel, task, spec=None):
     require(binding["plan_ref"] in spec["input_artifacts"], "STALE_PLAN", "Plan is absent from immutable task inputs")
     original = kernel.artifact(repo, binding["plan_ref"], task["work_id"], kind="PLAN_REVISION")["payload"]
     require(original["input_world_ref"] == spec["world_ref"], "STALE_PLAN", "Plan and task world cuts differ")
-    active = repo.one("selections", {"work_id": task["work_id"], "selection_kind": "PLAN:" + original["volume_id"]})
+    active = PlanningService(kernel).selected_plan(repo, spec["world_ref"], original["volume_id"])
     require(active is not None, "STALE_PLAN", "No selected plan remains")
-    selected = kernel.artifact(repo, active["artifact_ref"], task["work_id"], kind="PLAN_REVISION")["payload"]
+    selected = kernel.artifact(repo, active, task["work_id"], kind="PLAN_REVISION")["payload"]
     require(selected["input_world_ref"]["branch_id"] == spec["world_ref"]["branch_id"],
             "STALE_PLAN", "Selected plan belongs to a different branch")
     original_nodes = {n["node_id"]: n for n in original["nodes"]}
@@ -60,7 +93,7 @@ def validate_task_plan_binding(repo, kernel, task, spec=None):
         require(work["canon_branch_id"] == head["branch_id"], "STALE_PLAN", "Canonical history changed")
     require(revision["interpretation_ref"] == work["interpretation_ref"],
             "STALE_PLAN", "World interpretation requires renewed plan review")
-    impact = affected_nodes(selected, revision["snapshot"], revision["selection"])
+    impact = plan_impacts(repo, revision, selected)
     require(not set(binding["node_ids"]).intersection(impact["affected"]), "STALE_PLAN",
             "Accepted world changes invalidate or leave unresolved this plan input")
     # A realized prerequisite is not checked by affected_nodes (its history is
@@ -84,9 +117,16 @@ class PlanningService:
     def __init__(self, kernel):
         self.kernel = kernel
 
-    def _authorize(self, repo, principal, wr, *, capability="ARTIFACT_WRITE", plane="PLAN"):
+    def _authorize(self, repo, principal, wr, *, capability="ARTIFACT_WRITE", plane="PLAN", editorial=False):
         grant = self.kernel.authorize(repo, principal, wr["work_id"], capability, wr["branch_id"])
-        check_profile(grant, plane)
+        if editorial:
+            from .world_drafts import allows_editorial_branch
+
+            require(allows_editorial_branch(grant, wr["branch_id"]) and grant["actor_id"] is None
+                    and "PLAN_READ" in grant["capabilities"] and "WORLD" in grant["planes"],
+                    "VIEW_DENIED", "Plan checking requires a scoped editor with world and plan access")
+        else:
+            check_profile(grant, plane)
         revision = self.kernel.revision(repo, wr)
         # A planning cut may contain late accepted facts. Restrict the entire
         # privileged planning input to the live grant instead of silently
@@ -109,13 +149,13 @@ class PlanningService:
             self.kernel.artifact(repo, ref, work_id)
             self.kernel.objects.verify(ref["sha256"])
 
-    def _save(self, principal, wr, payload, kind, key, validator, *, plane="PLAN", request_context=None, authorize_request=None, selection_name=None):
+    def _save(self, principal, wr, payload, kind, key, validator, *, plane="PLAN", request_context=None, authorize_request=None, selection_name=None, editorial=False):
         self._key(key)
         require(len(canonical_bytes(payload)) <= 2_000_000, "CAPACITY_LIMIT", "Planning artifact is too large")
         request = {"world_ref": wr, "payload": payload, "kind": kind, "request_context": request_context}
         command = "PLANNING_SAVE_" + kind
         with self.kernel.db.uow(write=False) as repo:
-            _, revision = self._authorize(repo, principal, wr, plane=plane)
+            _, revision = self._authorize(repo, principal, wr, plane=plane, editorial=editorial)
             if authorize_request is not None:
                 authorize_request(repo)
             old = self.kernel._prior(repo, principal, wr["work_id"], command, key, request)
@@ -124,13 +164,15 @@ class PlanningService:
             validator(repo, revision)
         ref = self.kernel._blob(payload)
         with self.kernel.objects.lock(), self.kernel.db.uow() as repo:
-            _, revision = self._authorize(repo, principal, wr, plane=plane)
-            repo.one("branches", {"branch_id": wr["branch_id"]}, lock="update")
+            _, revision = self._authorize(repo, principal, wr, plane=plane, editorial=editorial)
+            branch = repo.one("branches", {"branch_id": wr["branch_id"]}, lock="update")
             if authorize_request is not None:
                 authorize_request(repo)
             old = self.kernel._prior(repo, principal, wr["work_id"], command, key, request)
             if old:
                 return old
+            require(not editorial or not branch["author_archived"], "BRANCH_ARCHIVED",
+                    "Open the archived branch before saving a planning candidate")
             validator(repo, revision)
             self.kernel._register_artifact(repo, ref, wr["work_id"], payload, kind, principal.principal_id)
             if selection_name is not None:
@@ -218,7 +260,8 @@ class PlanningService:
             self.kernel._register_artifact(repo, ref, world_ref["work_id"], report, "DOSSIER_REVIEW", principal.principal_id)
             self.kernel._receipt(repo, principal, world_ref, "DOSSIER_REVIEW", idempotency_key, request, ref)
             repo.outbox("planning.world_reviewed", "artifact", ref["artifact_revision_id"],
-                        {"review_ref": ref, "decision": decision}, "dossier-review:" + ref["artifact_revision_id"])
+                        {"review_ref": ref, "decision": decision, "world_ref": world_ref},
+                        "dossier-review:" + ref["artifact_revision_id"])
         return ref
 
     def _validate_volume(self, repo, revision, contract):
@@ -267,7 +310,7 @@ class PlanningService:
         return self._save(principal, window["input_world_ref"], window, "WINDOW_PLAN", idempotency_key, check,
                           request_context={"volume_contract_ref": volume_contract_ref})
 
-    def _validate_plan(self, repo, revision, plan):
+    def _validate_plan(self, repo, revision, plan, *, check_viability=True):
         validate_graph(plan)
         contract = self.kernel.artifact(repo, plan["volume_contract_ref"], revision["work_id"], kind="VOLUME_CONTRACT")["payload"]
         self._refs(repo, revision["work_id"], [plan["volume_contract_ref"]])
@@ -294,28 +337,118 @@ class PlanningService:
             require(set(node["subject_ids"]) <= entities.keys(), "INVALID_EVIDENCE", "Plan node uses unknown subjects")
             self._events(revision, node["fulfillment_event_refs"])
             for condition in node["hard_preconditions"]:
-                require(all(condition[field] in entities for field in ("subject_id", "account_id", "resource_id") if field in condition),
+                require(all(condition[field] in entities for field in
+                            ("subject_id", "account_id", "resource_id", "actor_id", "rule_id") if field in condition),
                         "INVALID_EVIDENCE", "Planning precondition references unknown identities")
-            if node["status"] == "VIABLE":
-                require(all(condition_result(c, revision["snapshot"], revision["selection"]) == "SATISFIED" for c in node["hard_preconditions"]),
-                        "PLAN_PRECONDITION_FAILED", "Viable plan has broken or unresolved current prerequisites")
+        if check_viability:
+            impact = plan_impacts(repo, revision, plan, include_declared_blocks=True)
+            unavailable = set(impact["blocked"]) | set(impact["required_review"])
+            require(not any(node["status"] == "VIABLE" and node["node_id"] in unavailable for node in plan["nodes"]),
+                    "PLAN_PRECONDITION_FAILED", "A viable plan node has a broken or unresolved hard prerequisite")
 
-    def save_plan(self, principal, payload, idempotency_key):
+    def save_plan(self, principal, payload, idempotency_key, *, editorial=False):
         plan = validate_contract("PlanRevision", payload, "planning")
+
+        def authorize(repo):
+            wr = plan["input_world_ref"]
+            grant = self.kernel.authorize(repo, principal, wr["work_id"], "ARTIFACT_WRITE", wr["branch_id"])
+            require_plan_evidence_planes(grant, plan)
+
         return self._save(principal, plan["input_world_ref"], plan, "PLAN_REVISION", idempotency_key,
-                          lambda r, rev: self._validate_plan(r, rev, plan))
+                          lambda r, rev: self._validate_plan(r, rev, plan), authorize_request=authorize, editorial=editorial)
+
+    def preview_plan(self, principal, payload, *, editorial=False):
+        """Check a candidate against its declared world cut before any adoption."""
+        plan = validate_contract("PlanRevision", payload, "planning")
+        world = plan["input_world_ref"]
+        with self.kernel.db.uow(write=False, repeatable_read=True) as repo:
+            grant, revision = self._authorize(repo, principal, world, capability="PLAN_READ", editorial=editorial)
+            require("WORLD" in grant["planes"] and grant["actor_id"] is None,
+                    "VIEW_DENIED", "World facts must be authorized for plan consistency checks")
+            require_plan_evidence_planes(grant, plan)
+            self._validate_plan(repo, revision, plan, check_viability=False)
+            snapshot, selection = revision["snapshot"], revision["selection"]
+            active_ref = self.selected_plan(repo, world, plan["volume_id"])
+            conditions = [(node, condition) for node in plan["nodes"] if node["status"] not in {"REALIZED", "ABANDONED"}
+                          for condition in node["hard_preconditions"]]
+            evaluate = planning_condition_check(repo, revision, (condition for _, condition in conditions))
+            statuses = {id(condition): evaluate(condition) for _, condition in conditions}
+            impact = affected_nodes(plan, snapshot, selection, include_declared_blocks=True,
+                                    evaluate=lambda condition: statuses[id(condition)])
+            checks = []
+            findings = []
+            for node, condition in conditions:
+                status = statuses[id(condition)]
+                result = {"node_id": node["node_id"], "condition": condition, "status": status}
+                if status != "SATISFIED":
+                    findings.append(result)
+                outcome = {"BROKEN": "CONFLICT", "UNRESOLVED": "EVIDENCE_GAP", "SATISFIED": "SUPPORTED"}[status]
+                if status == "SATISFIED" and condition.get("intent") == "INTENTIONAL_MISBELIEF":
+                    outcome = "INTENTIONAL_MISBELIEF"
+                checks.append({**result, "outcome": outcome})
+            viable = {node["node_id"] for node in plan["nodes"] if node["status"] == "VIABLE"}
+            unsupported = set(impact["blocked"]) | set(impact["required_review"])
+            subject_ids = {condition[name] for _, condition in conditions
+                           for name in ("subject_id", "actor_id", "rule_id", "account_id", "resource_id") if name in condition}
+            subject_ids.update(value["entity_id"] for _, condition in conditions
+                               if (value := condition.get("expected_value", {})).get("kind") == "ENTITY")
+            return {
+                "world_ref": world, "candidate_sha256": fingerprint(plan), "selected_plan_ref": active_ref,
+                "head_moved": self.kernel.head(repo, world["work_id"], world["branch_id"]) != world,
+                "selection_moved": active_ref != plan["prior_plan_ref"],
+                "impact": impact, "findings": findings, "checks": checks,
+                "node_titles": {node["node_id"]: node["goal"] for node in plan["nodes"]},
+                "subject_names": {identifier: snapshot["entities"][identifier]["name"] for identifier in sorted(subject_ids)
+                                  if identifier in snapshot["entities"]},
+                "invalid_viability_claims": sorted(unsupported & viable),
+                "world_effects_applied": 0,
+            }
 
     def get_plan(self, principal, work_id, plan_ref):
         """Privileged PLAN read. Character actors cannot use this evidence path."""
         with self.kernel.db.uow(write=False) as repo:
             self.kernel.authorize(repo, principal, work_id, "PLAN_READ")
             row = self.kernel.artifact(repo, plan_ref, work_id, kind="PLAN_REVISION")
-            self._authorize(repo, principal, row["payload"]["input_world_ref"], capability="PLAN_READ")
+            grant, _ = self._authorize(repo, principal, row["payload"]["input_world_ref"], capability="PLAN_READ")
+            require_plan_evidence_planes(grant, row["payload"])
             return deepcopy(row["payload"])
 
     @staticmethod
     def selection_key(volume_id):
         return "PLAN:" + volume_id
+
+    @staticmethod
+    def branch_selection_key(world_ref, volume_id, kind="PLAN"):
+        return f"{kind}:{world_ref['branch_id']}:{volume_id}"
+
+    def _planning_selection(self, repo, wr, volume_id, kind):
+        work = wr["work_id"]
+        current = repo.one("selections", {"work_id": work,
+                                          "selection_kind": self.branch_selection_key(wr, volume_id, kind)})
+        if current:
+            return current["artifact_ref"]
+        legacy = repo.one("selections", {"work_id": work, "selection_kind": self.selection_key(volume_id)})
+        if not legacy:
+            return None
+        plan_ref = legacy["artifact_ref"]
+        plan = self.kernel.artifact(repo, plan_ref, work, kind="PLAN_REVISION")["payload"]
+        if plan["input_world_ref"]["branch_id"] != wr["branch_id"] or plan["volume_id"] != volume_id:
+            return None
+        if kind == "PLAN":
+            return plan_ref
+        if repo.one("selections", {"work_id": work,
+                                   "selection_kind": self.branch_selection_key(wr, volume_id)}):
+            return None
+        old_manifest = repo.one("selections", {"work_id": work, "selection_kind": f"PLAN_MANIFEST:{volume_id}"})
+        if old_manifest and old_manifest["artifact_ref"]["sha256"] == fingerprint(future_manifest(plan, plan_ref)):
+            return old_manifest["artifact_ref"]
+        return None
+
+    def selected_plan(self, repo, world_ref, volume_id):
+        return self._planning_selection(repo, world_ref, volume_id, "PLAN")
+
+    def selected_manifest(self, repo, world_ref, volume_id):
+        return self._planning_selection(repo, world_ref, volume_id, "PLAN_MANIFEST")
 
     def _select(self, repo, wr, name, ref):
         old = repo.one("selections", {"work_id": wr["work_id"], "selection_kind": name})
@@ -343,8 +476,8 @@ class PlanningService:
             require(reviewer.principal_id not in {a["created_by"], b["created_by"]}, "VIEW_DENIED",
                     "The two candidate authors cannot certify their own literary independence")
             original = a["payload"]["prior_plan_ref"]
-            selected = repo.one("selections", {"work_id": work, "selection_kind": self.selection_key(a["payload"]["volume_id"])})
-            require(original and selected and selected["artifact_ref"] == selected_ref and
+            selected = self.selected_plan(repo, world_ref, a["payload"]["volume_id"])
+            require(original and selected == selected_ref and
                     a["payload"]["input_world_ref"] == world_ref and self.kernel.head(repo, work, world_ref["branch_id"]) == world_ref,
                     "PLAN_SELECTION_CONFLICT", "Review the two current selections on their frozen world")
             compose_independent(self.kernel, repo, world_ref, original, a["payload"], selected_ref)
@@ -369,12 +502,13 @@ class PlanningService:
         if rolling_review_ref is not None:
             request["rolling_review_ref"] = rolling_review_ref
         with self.kernel.db.uow(write=False) as repo:
-            _, revision = self._authorize(repo, principal, world_ref, capability="APPROVE")
+            adopter_grant, revision = self._authorize(repo, principal, world_ref, capability="APPROVE")
             old = self.kernel._prior(repo, principal, world_ref["work_id"], "PLAN_ADOPT", idempotency_key, request)
             if old:
                 return old
             plan = self.kernel.artifact(repo, plan_ref, world_ref["work_id"], kind="PLAN_REVISION")["payload"]
             require(plan["input_world_ref"] == world_ref, "HEAD_CONFLICT", "Adoption requires the exact candidate's world cut")
+            require_plan_evidence_planes(adopter_grant, plan)
             self._validate_plan(repo, revision, plan)
         manifest = future_manifest(plan, plan_ref)
         validate_contract("PlanManifest", manifest, "kernel")
@@ -383,17 +517,18 @@ class PlanningService:
             # Work -> branch is the kernel's common lock order. The work lock
             # covers the first-selection absence race as well as later CAS.
             repo.one("works", {"work_id": world_ref["work_id"]}, lock="update")
-            self._authorize(repo, principal, world_ref, capability="APPROVE")
-            repo.one("branches", {"branch_id": world_ref["branch_id"]}, lock="update")
+            adopter_grant, revision = self._authorize(repo, principal, world_ref, capability="APPROVE")
+            branch = repo.one("branches", {"branch_id": world_ref["branch_id"]}, lock="update")
             old = self.kernel._prior(repo, principal, world_ref["work_id"], "PLAN_ADOPT", idempotency_key, request)
             if old:
                 return old
+            require(not branch["author_archived"], "BRANCH_ARCHIVED", "Open the archived branch before adopting a plan")
             require(self.kernel.head(repo, world_ref["work_id"], world_ref["branch_id"]) == world_ref,
                     "HEAD_CONFLICT", "World changed before plan adoption")
-            self._validate_plan(repo, self.kernel.revision(repo, world_ref), plan)
+            require_plan_evidence_planes(adopter_grant, plan)
+            self._validate_plan(repo, revision, plan)
             key = self.selection_key(plan["volume_id"])
-            current = repo.one("selections", {"work_id": world_ref["work_id"], "selection_kind": key})
-            selected_ref = current["artifact_ref"] if current else None
+            selected_ref = self.selected_plan(repo, world_ref, plan["volume_id"])
             require(plan["prior_plan_ref"] == expected_plan_ref, "PLAN_SELECTION_CONFLICT",
                     "Candidate does not descend from the expected active plan")
             compose = selected_ref != expected_plan_ref
@@ -430,7 +565,8 @@ class PlanningService:
                                  "selected_parent_ref": selected_ref}
                 plan = compose_independent(self.kernel, repo, world_ref, expected_plan_ref,
                                            plan, selected_ref, window_ids=window_ids)
-                self._validate_plan(repo, self.kernel.revision(repo, world_ref), plan)
+                require_plan_evidence_planes(adopter_grant, plan)
+                self._validate_plan(repo, revision, plan)
                 plan_ref = self.kernel._blob(plan)
                 self.kernel._register_artifact(repo, plan_ref, world_ref["work_id"], plan,
                                                "PLAN_REVISION", principal.principal_id)
@@ -451,8 +587,8 @@ class PlanningService:
                 changed_policy.update(set(plan["published_prefix_node_ids"]) ^ set(previous["published_prefix_node_ids"]))
                 changed.extend(sorted(changed_policy - set(changed)))
             self.kernel._register_artifact(repo, manifest_ref, world_ref["work_id"], manifest, "PLAN_MANIFEST", principal.principal_id)
-            self._select(repo, world_ref, key, plan_ref)
-            self._select(repo, world_ref, "PLAN_MANIFEST:" + plan["volume_id"], manifest_ref)
+            self._select(repo, world_ref, self.branch_selection_key(world_ref, plan["volume_id"]), plan_ref)
+            self._select(repo, world_ref, self.branch_selection_key(world_ref, plan["volume_id"], "PLAN_MANIFEST"), manifest_ref)
             keys = {"ARTIFACT_SELECTION:" + key, "ARTIFACT_SELECTION:PLAN_MANIFEST:" + plan["volume_id"]}
             keys.update("ARTIFACT_SELECTION:PLAN_NODE:" + plan["volume_id"] + ":" + node for node in changed)
             scopes = repo.scope_map(world_ref["work_id"], world_ref["branch_id"])
@@ -486,7 +622,7 @@ class PlanningService:
                 result["independence_review_ref"] = independence_review_ref
             if rolling:
                 result.update(rolling)
-                self._select(repo, world_ref, "WINDOW_PLAN:" + plan["volume_id"], rolling["window_ref"])
+                self._select(repo, world_ref, self.branch_selection_key(world_ref, plan["volume_id"], "WINDOW_PLAN"), rolling["window_ref"])
             self.kernel._receipt(repo, principal, world_ref, "PLAN_ADOPT", idempotency_key, request, result)
             if expected_plan_ref:
                 from novel_factory.application.conflict_resolution import record_adopted_window
@@ -501,19 +637,21 @@ class PlanningService:
         wr = request["input_world_ref"]
         self._key(idempotency_key)
         with self.kernel.db.uow(write=False) as repo:
-            _, revision = self._authorize(repo, principal, wr)
+            grant, revision = self._authorize(repo, principal, wr)
             old = self.kernel._prior(repo, principal, wr["work_id"], "PLAN_REPLAN", idempotency_key, request)
             if old:
                 return old
             prior = self.kernel.artifact(repo, request["prior_plan_ref"], wr["work_id"], kind="PLAN_REVISION")["payload"]
             require(repo.ancestor(prior["input_world_ref"], wr), "BRANCH_CHANGED", "Replan requires a successor on the same accepted branch")
+            require_plan_evidence_planes(grant, prior)
             for node in prior["nodes"]:
                 self._events(revision, node["fulfillment_event_refs"])
-            impact = affected_nodes(prior, revision["snapshot"], revision["selection"])
+            impact = plan_impacts(repo, revision, prior)
             require(impact["affected"], "NO_REPLAN_IMPACT", "No affected prerequisites justify this local replan")
             plan = replan_nodes(prior, impact, request["replacements"], request["additional_nodes"], request["additional_dependencies"])
             plan.update(plan_revision_id=_id(), input_world_ref=wr, prior_plan_ref=request["prior_plan_ref"], decision=request["decision"])
             validate_contract("PlanRevision", plan, "planning")
+            require_plan_evidence_planes(grant, plan)
             self._validate_plan(repo, revision, plan)
         plan_ref = self.kernel._blob(plan)
         report = {"schema_version": "2.1", "prior_plan_ref": request["prior_plan_ref"], "new_plan_ref": plan_ref,
@@ -524,17 +662,18 @@ class PlanningService:
         validate_contract("ReplanReport", report, "planning")
         report_ref = self.kernel._blob(report)
         with self.kernel.objects.lock(), self.kernel.db.uow() as repo:
-            _, revision = self._authorize(repo, principal, wr)
+            grant, revision = self._authorize(repo, principal, wr)
             repo.one("branches", {"branch_id": wr["branch_id"]}, lock="update")
             old = self.kernel._prior(repo, principal, wr["work_id"], "PLAN_REPLAN", idempotency_key, request)
             if old:
                 return old
+            require_plan_evidence_planes(grant, plan)
             self._validate_plan(repo, revision, plan)
             self.kernel._register_artifact(repo, plan_ref, wr["work_id"], plan, "PLAN_REVISION", principal.principal_id)
             self.kernel._register_artifact(repo, report_ref, wr["work_id"], report, "REPLAN_REPORT", principal.principal_id)
             result = {"plan_ref": plan_ref, "report_ref": report_ref, "report": report}
             self.kernel._receipt(repo, principal, wr, "PLAN_REPLAN", idempotency_key, request, result)
-            repo.outbox("planning.replanned", "volume", plan["volume_id"], result,
+            repo.outbox("planning.replanned", "volume", plan["volume_id"], {**result, "world_ref": wr},
                         "replan:" + plan_ref["artifact_revision_id"])
         return result
 
@@ -577,8 +716,8 @@ class PlanningService:
             spec = repo.one("task_inputs", {"task_id": task_id, "generation": generation})["spec"]
             require(plan_ref in spec["input_artifacts"], "VIEW_DENIED", "Plan is not an immutable task input")
             require(plan["input_world_ref"] == wr, "TASK_REBIND_REQUIRED", "Plan and task must pin the same world")
-            current = repo.one("selections", {"work_id": wr["work_id"], "selection_kind": self.selection_key(plan["volume_id"])})
-            require(current and current["artifact_ref"] == plan_ref, "PLAN_SELECTION_CONFLICT", "Plan is not selected")
+            current = self.selected_plan(repo, wr, plan["volume_id"])
+            require(current == plan_ref, "PLAN_SELECTION_CONFLICT", "Plan is not selected")
             known = {n["node_id"] for n in plan["nodes"]}
             require(request["node_ids"] and set(request["node_ids"]) <= known, "INVALID_ARGUMENT", "Task binding uses unknown plan nodes")
             owner_id = task_id + ":" + str(generation)
@@ -628,8 +767,8 @@ class PlanningService:
             require(plan_ref in spec["input_artifacts"], "VIEW_DENIED", "Plan is absent from fixed target input")
             plan = self.kernel.artifact(repo, plan_ref, wr["work_id"], kind="PLAN_REVISION")["payload"]
             require(plan["input_world_ref"] == wr, "TASK_REBIND_REQUIRED", "Target plan and task world cuts differ")
-            current = repo.one("selections", {"work_id": wr["work_id"], "selection_kind": self.selection_key(plan["volume_id"])})
-            require(current and current["artifact_ref"] == plan_ref, "PLAN_SELECTION_CONFLICT", "Target plan is no longer selected")
+            current = self.selected_plan(repo, wr, plan["volume_id"])
+            require(current == plan_ref, "PLAN_SELECTION_CONFLICT", "Target plan is no longer selected")
             require(request["node_ids"] and set(request["node_ids"]) <= {n["node_id"] for n in plan["nodes"]},
                     "INVALID_ARGUMENT", "Target plan nodes are unavailable")
             return task, wr, plan

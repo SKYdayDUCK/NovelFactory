@@ -199,7 +199,7 @@ def run_banquet(kernel_env, tmp_path, *, redis_workers=None, prepare_prerequisit
     reference = planning.save_plan(owner, plan, "banquet-plan")
     planning.adopt_plan(owner, wr, reference, None, "select-banquet")
     volume = plan["volume_id"]
-    selection = {"work_id": work, "selection_kind": planning.selection_key(volume)}
+    selection = {"work_id": work, "selection_kind": planning.branch_selection_key(wr, volume)}
     auth = kernel.issue_grant(
         owner,
         work,

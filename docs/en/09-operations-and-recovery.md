@@ -24,6 +24,8 @@ Run these read-only checks as the service operator. Set `NF_ACCESS` to the priva
 
 Use an operator account with access to the NF database and object store, and PostgreSQL client tools of the same major version. An online backup reads a consistent database snapshot and checks the object manifest and the materials used to interpret historical records. The snapshot includes the works held in that NF database. Archive the backup directory as a unit.
 
+For a PostgreSQL Unix socket on WSL or Linux, supply the absolute socket directory and port in the DSN query, for example `postgresql+psycopg://nf@/novelfactory?host=/path/to/socket&port=5432`. For TCP, specify the host and port in the authority component.
+
 ```bash
 umask 077
 export NF_RECOVERY_RUN="$(mktemp -d)"
@@ -42,6 +44,16 @@ Create an empty PostgreSQL 17 database and set `NF_RESTORE_DATABASE_URL` to its 
 ```
 
 Inspect `snapshot_equal_before_fencing` and `fenced_tasks`. If you receive `RESTORE_TARGET_NOT_EMPTY`, use a new empty database and object directory. [Backup CLI](../../scripts/backup.py) · [Restore and generation fencing](../../src/novel_factory/infrastructure/recovery.py)
+
+### Desktop and MCP backup operations
+
+Use the workspace backup panel in the desktop scheduler with the assigned workspace operator credential. Set `NF_WORKSPACE_BACKUP_BINDING_FILE` to a private JSON file containing `grant_id`, `principal_id`, `work_id`, `branch_id`, and an absolute `root`. The anchor work and branch are used to recheck the configured operator's `ADMIN` grant. The optional `pg_bin` points to the PostgreSQL tools. The optional `restore_database_url` points to a separate, empty PostgreSQL 17 database.
+
+The same operations are available through `nf_workspace_backup_list`, `nf_workspace_backup_read`, and `nf_workspace_backup_start`, and as POST requests to `/api/v1/workspace-backup/{list,read,start}`. For stdio, use the normal private MCP configuration and put the same operator settings under `binding` with `"mode": "workspace_backup"`. Pass `operation` and `idempotency_key` when starting a job, plus a completed `backup_job_id` for `VERIFY` or `RESTORE`.
+
+Jobs return durable receipts and run in the background. List completed archives separately with `archives_only` and the `after` cursor. Continue an interrupted job by ID with `nf_workspace_backup_resume` or POST `/api/v1/workspace-backup/resume`. The logical import is atomic, and the completion receipt commits with task generation fencing. Inspect the comparison and fencing results before opening the restored workspace.
+
+For a selective restore, run `CATALOG` to list works and series in a completed backup, then `PREVIEW` with `work_ids`, `series_ids` or both. Start `RESTORE_SELECTION` with the same backup and a completed `preview_job_id`. The preview lists selected works, required works and their references, and target conflicts. The destination connection role needs `CREATEDB` and access to the server's `postgres` maintenance database for the private staging copy. Restoration validates the projected data and writes it to the empty destination.
 
 ## Exercise WAL replay and recover both services
 

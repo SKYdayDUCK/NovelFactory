@@ -155,11 +155,12 @@ def private_export(destination):
 
 
 @contextmanager
-def file_lock(path, *, exclusive=True):
+def file_lock(path, *, exclusive=True, blocking=True):
     if os.name == "nt":
         import pywintypes
         import win32con
         import win32file
+        import winerror
 
         with closing(win32file.CreateFile(str(path), win32con.GENERIC_READ | win32con.GENERIC_WRITE,
                                   win32con.FILE_SHARE_READ | win32con.FILE_SHARE_WRITE, None,
@@ -168,7 +169,14 @@ def file_lock(path, *, exclusive=True):
                 raise ValueError("Invalid lock file")
             offset = pywintypes.OVERLAPPED()
             flags = win32con.LOCKFILE_EXCLUSIVE_LOCK if exclusive else 0
-            win32file.LockFileEx(handle, flags, 1, 0, offset)
+            if not blocking:
+                flags |= win32con.LOCKFILE_FAIL_IMMEDIATELY
+            try:
+                win32file.LockFileEx(handle, flags, 1, 0, offset)
+            except pywintypes.error as error:
+                if not blocking and error.winerror == winerror.ERROR_LOCK_VIOLATION:
+                    raise BlockingIOError() from None
+                raise
             try:
                 yield
             finally:
@@ -178,7 +186,8 @@ def file_lock(path, *, exclusive=True):
 
         fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
+            flags = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
+            fcntl.flock(fd, flags if blocking else flags | fcntl.LOCK_NB)
             yield
         finally:
             os.close(fd)

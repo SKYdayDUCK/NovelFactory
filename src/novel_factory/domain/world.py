@@ -29,11 +29,19 @@ PREDICATES = {
     'controlled_by': ('ENTITY', True), 'vital_state': ('STRING', True),
     'ability_state': ('STRING', True), 'on_duty': ('BOOLEAN', True),
     'blocked_by': ('ENTITY', False),
+    'allied_with': ('ENTITY', False), 'opposes': ('ENTITY', False),
+    'trusts': ('ENTITY', False), 'mentored_by': ('ENTITY', False),
+    'partner_of': ('ENTITY', False), 'about': ('ENTITY', False),
+    'reported_by': ('ENTITY', False), 'governed_by': ('ENTITY', False),
     # Carrier identity is the subject. Content and attributed readings point
     # to immutable artifact versions. An attributed reading is not its truth.
     'message_content_ref': ('STRING', True), 'attributed_reading_ref': ('STRING', True),
     'message_authentic': ('BOOLEAN', True),
 }
+_CHARACTER_RELATIONS = {'trusts', 'mentored_by', 'partner_of'}
+_SOCIAL_RELATIONS = {'allied_with', 'opposes'}
+_INFORMATION_KINDS = {'KNOWLEDGE', 'KNOWLEDGE_CARRIER'}
+_ACTOR_KINDS = {'CHARACTER', 'ORGANIZATION'}
 ALIASES = {'owner': 'legal_owner', 'holder': 'possessed_by', 'active_holder': 'possessed_by',
            'last_confirmed_owner': 'legal_owner', 'location': 'located_in'}
 TERMINAL_LIFECYCLES = {'DESTROYED', 'CONSUMED', 'RETIRED'}
@@ -142,17 +150,27 @@ def _entity(snapshot: dict, identifier: str, at: dict | None = None):
 
 
 def _validate_relation(snapshot: dict, subject: str, predicate: str, value: dict, at: dict):
-    _entity(snapshot, subject, at)
+    subject_kind = _entity(snapshot, subject, at)['entity_kind']
     if predicate not in PREDICATES:
         raise DomainError('INVALID_ARGUMENT', 'Unregistered predicate')
     validate_contract('RelationValue', value, '2.1')
     if value['kind'] != PREDICATES[predicate][0]:
         raise DomainError('HARD_RULE_VIOLATION', 'Predicate value type is incompatible')
     if value['kind'] == 'ENTITY':
-        _entity(snapshot, value['entity_id'], at)
+        target = value['entity_id']
+        target_kind = _entity(snapshot, target, at)['entity_kind']
+        if predicate in _CHARACTER_RELATIONS and (subject == target or {subject_kind, target_kind} != {'CHARACTER'}):
+            raise DomainError('HARD_RULE_VIOLATION', 'Personal relationship needs distinct characters')
+        if predicate in _SOCIAL_RELATIONS and (subject == target or not {subject_kind, target_kind} <= _ACTOR_KINDS):
+            raise DomainError('HARD_RULE_VIOLATION', 'Social relationship needs distinct actors')
+        if predicate in {'about', 'reported_by'} and subject_kind not in _INFORMATION_KINDS:
+            raise DomainError('HARD_RULE_VIOLATION', 'Information relationship needs an information subject')
+        if predicate == 'reported_by' and target_kind not in _ACTOR_KINDS:
+            raise DomainError('HARD_RULE_VIOLATION', 'A reported claim needs a reporting actor')
+        if predicate == 'governed_by' and target_kind not in _INFORMATION_KINDS:
+            raise DomainError('HARD_RULE_VIOLATION', 'A governing rule needs an information entity')
     if predicate in {'legal_owner', 'possessed_by', 'custody'}:
-        kind = snapshot['entities'][subject]['entity_kind']
-        if kind not in {'ITEM', 'CONTAINER', 'RESOURCE', 'BATCH', 'KNOWLEDGE_CARRIER'}:
+        if subject_kind not in {'ITEM', 'CONTAINER', 'RESOURCE', 'BATCH', 'KNOWLEDGE_CARRIER'}:
             raise DomainError('HARD_RULE_VIOLATION', 'Possession predicate needs an ownable entity')
     if predicate in {'possessed_by', 'custody'} and lifecycle_at(snapshot, subject, at) in TERMINAL_LIFECYCLES:
         raise DomainError('HARD_RULE_VIOLATION', 'Inactive items cannot be actively held')
@@ -351,6 +369,8 @@ def _slots(event: dict) -> set[tuple]:
             slots.add(('lifecycle', effect['entity_id']))
             slots.add(('relation', effect['entity_id'], 'possessed_by'))
             slots.add(('relation', effect['entity_id'], 'custody'))
+        elif kind == 'ENTITY_REGISTER':
+            slots.add(('lifecycle', effect['entity']['entity_id']))
         elif kind == 'COGNITIVE_RECORD_ADD':
             proposition = decode_proposition(effect['statement'])
             if proposition:
@@ -374,7 +394,8 @@ supported; effects without resolved boundaries are conservatively rejected.
         version = raw.get('schema_version')
         if version not in {'2.0', '2.1'}:
             raise DomainError('UNSUPPORTED_SCHEMA', 'Unsupported event schema version')
-        event = validate_contract('AcceptedEventR1' if version == '2.1' else 'AcceptedEvent', raw, version)
+        contract = ('AcceptedEventR1', 'workspace') if version == '2.1' else ('AcceptedEvent', '2.0')
+        event = validate_contract(contract[0], raw, contract[1])
         canonical_bytes(event)
         seen_in_event = set()
         relation_kinds = defaultdict(set)
@@ -444,6 +465,17 @@ supported; effects without resolved boundaries are conservatively rejected.
 
 
 def _apply_group(snapshot: dict, event: dict, effects: list[dict], at: dict):
+    for effect in effects:
+        if effect['kind'] != 'ENTITY_REGISTER':
+            continue
+        metadata = effect['entity']
+        identifier = metadata['entity_id']
+        if identifier in snapshot['entities']:
+            raise DomainError('DUPLICATE_EFFECT', 'Entity identity has already been registered')
+        snapshot['entities'][identifier] = {**metadata, 'created_at': deepcopy(at)}
+        snapshot['lifecycle'][identifier] = 'ACTIVE'
+        snapshot['lifecycle_history'].append({'entity_id': identifier, 'lifecycle': 'ACTIVE',
+                                              'at': deepcopy(at), 'event_ref': _event_ref(event)})
     for participant in event['participants']:
         _entity(snapshot, participant, at)
     # Resource changes belonging to one event are validated as one vector; no
@@ -492,7 +524,7 @@ def _apply_group(snapshot: dict, event: dict, effects: list[dict], at: dict):
             _close(relation, at, event)
     for effect in effects:
         kind = effect['kind']
-        if kind == 'RESOURCE_DELTA' or kind == 'RELATION_TRANSITION' and effect['operation'] == 'CLOSE':
+        if kind in {'RESOURCE_DELTA', 'ENTITY_REGISTER'} or kind == 'RELATION_TRANSITION' and effect['operation'] == 'CLOSE':
             continue
         if kind == 'RELATION_TRANSITION':
             if any(r['relation_id'] == effect['relation_id'] for r in snapshot['relations']):

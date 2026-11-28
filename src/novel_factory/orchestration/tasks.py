@@ -22,10 +22,15 @@ from novel_factory.contracts.registry import validate_contract
 from novel_factory.domain.errors import DomainError
 
 MAINTENANCE_GATE = 721943001
+LOCAL_CONTROL_KINDS = ("opening_process", "joint_accept", "semantic_conflict_review")
 
 
 def mutation_gate(conn) -> None:
     conn.execute(text("SELECT pg_advisory_xact_lock_shared(:key)"), {"key": MAINTENANCE_GATE})
+
+
+def queue_gate(conn) -> None:
+    conn.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": MAINTENANCE_GATE + 1})
 
 
 def _canonical(value) -> bytes:
@@ -157,6 +162,99 @@ class TaskService:
                 .where(inputs.c.task_id == task_id, selections.c.work_id == work_id)
                 .correlate_except(inputs, selections).exists())
 
+    def set_queue_paused(self, work_id, branch_id, *, paused, expected_version, principal_id,
+                         idempotency_key, authorize_in_tx):
+        return self._set_branch_control(work_id, branch_id, paused=paused, archived=None,
+                                        expected_version=expected_version, principal_id=principal_id,
+                                        idempotency_key=idempotency_key, authorize_in_tx=authorize_in_tx)
+
+    def set_branch_archived(self, work_id, branch_id, *, archived, expected_version, principal_id,
+                            idempotency_key, authorize_in_tx):
+        return self._set_branch_control(work_id, branch_id, paused=None, archived=archived,
+                                        expected_version=expected_version, principal_id=principal_id,
+                                        idempotency_key=idempotency_key, authorize_in_tx=authorize_in_tx)
+
+    def _set_branch_control(self, work_id, branch_id, *, paused, archived, expected_version, principal_id,
+                            idempotency_key, authorize_in_tx):
+        operation = "queue_intake" if archived is None else "branch_archive"
+        field = {"paused": paused} if archived is None else {"archived": archived}
+        content = {"operation": operation, "work_id": work_id, "branch_id": branch_id,
+                   **field, "expected_version": expected_version}
+        branches = self.tables["branches"]
+        scope = (branches.c.work_id == work_id, branches.c.branch_id == branch_id)
+        with self._tx(authorize_in_tx) as conn:
+            prior = self._command_prior(conn, principal_id, idempotency_key, content)
+            if prior:
+                return prior
+            # Take the scope row before the queue gate. Local world acceptance
+            # can already hold that row when finishing an admitted control task.
+            current = conn.execute(select(branches.c.queue_paused, branches.c.queue_version,
+                                          branches.c.author_archived, branches.c.kind,
+                                          branches.c.head_revision_id)
+                                   .where(*scope).with_for_update(key_share=True)).one()
+            if current.queue_version != expected_version:
+                raise _error("CONFLICT", "Branch queue settings changed; refresh before trying again")
+            if archived is not None and current.kind != "CANDIDATE":
+                raise _error("INVALID_ARGUMENT", "Only a candidate branch can be archived")
+            if paused is False and current.author_archived:
+                raise _error("BRANCH_ARCHIVED", "Open the archived branch before resuming intake")
+            next_paused = (archived or current.queue_paused) if paused is None else paused
+            next_archived = current.author_archived if archived is None else archived
+            receipt = {"work_id": work_id, "branch_id": branch_id,
+                       "paused": next_paused, "version": current.queue_version}
+            if archived is not None:
+                receipt["archived"] = next_archived
+            if (current.queue_paused, current.author_archived) != (next_paused, next_archived):
+                queue_gate(conn)
+                if archived:
+                    t = self.tables["tasks"].c
+                    active = select(1).where(t.work_id == work_id, t.branch_id == branch_id,
+                        t.state.in_(("RUNNING", "RESULT_STORED", "VALIDATING", "WAITING_REVIEW"))).exists()
+                    if conn.scalar(select(active)):
+                        raise _error("CONFLICT", "Resolve admitted tasks before archiving the branch")
+                receipt["version"] += 1
+                conn.execute(branches.update().where(*scope).values(
+                    queue_paused=next_paused, author_archived=next_archived, queue_version=receipt["version"]))
+                world = {"work_id": work_id, "branch_id": branch_id,
+                         "world_revision_id": current.head_revision_id}
+                topic = "production.queue_intake_changed" if archived is None else "author.branch_archive_changed"
+                enqueue_outbox(conn, self.tables, topic, "branch", branch_id,
+                               {**receipt, "world_ref": world},
+                               f"branch-queue:{branch_id}:{receipt['version']}")
+                conn.execute(text("NOTIFY nf_supervisor_wake"))
+            self._command_record(conn, principal_id, idempotency_key, content, receipt)
+            return receipt
+
+    def set_task_priority(self, task_id, *, generation, priority, expected_version, principal_id,
+                          idempotency_key, authorize_in_tx):
+        content = {"operation": "task_priority", "task_id": task_id, "generation": generation,
+                   "priority": priority, "expected_version": expected_version}
+        with self._tx(authorize_in_tx) as conn:
+            prior = self._command_prior(conn, principal_id, idempotency_key, content)
+            if prior:
+                return prior
+            task = self._task(conn, task_id)
+            if task["generation"] != generation:
+                raise _error("STALE_GENERATION", "The task is in another generation")
+            if task["state"] not in {"READY", "BLOCKED"}:
+                raise _error("INVALID_TASK_TRANSITION", "Priority applies to tasks waiting for a worker")
+            if task["priority_version"] != expected_version:
+                raise _error("CONFLICT", "Task priority changed; refresh before trying again")
+            receipt = {"task_id": task_id, "generation": generation,
+                       "priority": task["priority"], "version": task["priority_version"]}
+            if task["priority"] != priority:
+                # Claimers skip a locked task. Do not wait for the queue gate
+                # while holding this row: a dispatch can already hold the gate.
+                receipt.update(priority=priority, version=expected_version + 1)
+                t = self.tables["tasks"]
+                conn.execute(t.update().where(t.c.task_id == task_id).values(
+                    priority=priority, priority_version=receipt["version"], updated_at=self._now(conn)))
+                enqueue_outbox(conn, self.tables, "production.task_priority_changed", "task", task_id,
+                               {**receipt, "world_ref": self._spec(conn, task)["world_ref"]},
+                               f"task-priority:{task_id}:{receipt['version']}")
+            self._command_record(conn, principal_id, idempotency_key, content, receipt)
+            return receipt
+
     def claim(self, worker_id: str, *, work_id=None, task_kinds=None, principal_id=None, grant_id=None, task_id=None, lease_seconds=30, authorize_in_tx=None):
         with self._tx(authorize_in_tx) as conn:
             return self.claim_in_transaction(conn, worker_id, work_id=work_id, task_kinds=task_kinds,
@@ -166,12 +264,21 @@ class TaskService:
                              grant_id=None, task_id=None, lease_seconds=30, branch_ids=None):
         if not worker_id or not 0 < lease_seconds <= 3600:
             raise _error("INVALID_ARGUMENT", "Invalid worker lease")
-        t, fair = self.tables["tasks"], self.tables["task_fairness"]
+        t, fair, branches = (self.tables[key] for key in ("tasks", "task_fairness", "branches"))
         # A short queue-only scheduler lock produces persistent round-robin
         # shares. It never participates in world acceptance or model waits.
-        conn.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": MAINTENANCE_GATE + 1})
+        queue_gate(conn)
         now = self._now(conn)
+        paused = select(1).where(branches.c.work_id == t.c.work_id, branches.c.branch_id == t.c.branch_id,
+                                 branches.c.queue_paused).correlate(t).exists()
+        intake_allowed = ~paused
+        if task_id:
+            active_branch = select(1).where(branches.c.work_id == t.c.work_id, branches.c.branch_id == t.c.branch_id,
+                                            ~branches.c.author_archived).correlate(t).exists()
+            intake_allowed = or_(intake_allowed, and_(active_branch, t.c.role_id == "control_operator",
+                                                       t.c.task_kind.in_(LOCAL_CONTROL_KINDS)))
         conditions = [t.c.state == "READY", t.c.deadline > now,
+                      intake_allowed,
                       text("""NOT EXISTS (SELECT FROM nf_quota_retry_deadlines d
                            WHERE (d.task_id,d.generation)=(nf_tasks.task_id,nf_tasks.generation)
                              AND d.retry_not_before > statement_timestamp())"""),
@@ -196,7 +303,7 @@ class TaskService:
         q = (select(t, waits.c.grant_epoch.label("wait_epoch"))
              .join(fair, and_(t.c.work_id == fair.c.work_id, t.c.task_kind == fair.c.task_kind))
              .outerjoin(waits, and_(waits.c.task_id == t.c.task_id, waits.c.generation == t.c.generation))
-             .where(*conditions).order_by(fair.c.last_served_at, t.c.created_at, t.c.task_id)
+             .where(*conditions).order_by(fair.c.last_served_at, t.c.priority.desc(), t.c.created_at, t.c.task_id)
              .limit(1).with_for_update(skip_locked=True, of=t))
         row = conn.execute(q).mappings().one_or_none()
         if row is None:

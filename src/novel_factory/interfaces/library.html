@@ -1,0 +1,1832 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>宇宙书架 · 小说工厂</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font: 16px/1.55 "Microsoft YaHei", "PingFang SC", sans-serif;
+      color: #e0efed;
+      background: #0b1820;
+      --surface: #13262f;
+      --raised: #192f38;
+      --border: #37545a;
+      --muted: #a9c2c4;
+      --accent: #8be2bf;
+      --warning: #f4cc94;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; }
+    a { color: var(--accent); text-underline-offset: .23em; }
+    button, input, select, textarea {
+      max-width: 100%;
+      font: inherit;
+      color: inherit;
+      border: 1px solid var(--border);
+      border-radius: .48rem;
+      background: #0e2028;
+      padding: .48rem .7rem;
+    }
+    button { cursor: pointer; }
+    button:hover:not(:disabled) { border-color: var(--accent); }
+    button:disabled { opacity: .55; cursor: default; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .primary { background: var(--accent); border-color: var(--accent); color: #102c26; font-weight: 700; }
+    .danger { color: #ffc6b9; }
+    .quiet { color: var(--muted); }
+    .wrap { max-width: 82rem; margin: auto; padding-inline: clamp(1rem, 4vw, 3rem); }
+    .app-header { border-bottom: 1px solid var(--border); background: #10212a; }
+    .app-header .wrap, .spread, .actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: .65rem 1rem;
+    }
+    .app-header .wrap, .spread { justify-content: space-between; }
+    .app-header .wrap { min-height: 3.75rem; }
+    .brand { display: flex; align-items: center; gap: .65rem; font-weight: 700; }
+    .brand::before {
+      content: "";
+      display: inline-block;
+      width: .86rem;
+      height: 1.02rem;
+      border: 1px solid var(--accent);
+      border-left: 3px double var(--accent);
+      border-radius: .18rem;
+    }
+    main { padding-block: clamp(1.5rem, 4vw, 3.7rem); }
+    h1, h2, h3, p { margin: 0; overflow-wrap: anywhere; }
+    h1 { font-size: clamp(2rem, 5vw, 3.4rem); letter-spacing: -.055em; line-height: 1.12; }
+    h2 { line-height: 1.3; }
+    .page-title { margin-bottom: 1.35rem; }
+    .panel { border: 1px solid var(--border); border-radius: .85rem; background: var(--surface); }
+    #connect { max-width: 34rem; padding: 1.2rem; }
+    label.field { display: grid; gap: .3rem; min-width: 0; color: var(--muted); }
+    label.field input, label.field select, label.field textarea { width: 100%; }
+    #connect .field { flex: 1 1 14rem; }
+    #connect .actions { align-items: end; }
+    .status { margin: .8rem 0; color: var(--accent); overflow-wrap: anywhere; }
+    .status:empty { margin: 0; }
+    .status[data-tone="error"] { color: var(--warning); }
+    .layout { display: grid; grid-template-columns: minmax(0, 16.75rem) minmax(0, 1fr); align-items: start; gap: 1.3rem; }
+    .sidebar { padding: 1rem; }
+    .sidebar h2 { font-size: 1rem; }
+    #universe { width: 100%; margin-top: .7rem; }
+    .series-panel { border-top: 1px solid var(--border); margin-top: 1rem; padding-top: 1rem; }
+    .series-tree, .series-tree ul { list-style: none; margin: 0; padding: 0; }
+    .series-tree { margin-top: .65rem; overflow: auto; max-height: min(55vh, 25rem); padding: 2px; }
+    .series-tree ul { margin-left: .55rem; padding-left: .45rem; border-left: 1px solid var(--border); }
+    .series-tree button {
+      display: block;
+      width: 100%;
+      min-width: 3.1rem;
+      margin: .22rem 0;
+      border-color: transparent;
+      background: transparent;
+      text-align: left;
+      overflow-wrap: anywhere;
+    }
+    .series-tree button[aria-current="true"] { background: #244447; color: #b5f4da; border-color: #507777; }
+    .shelf { min-width: 0; }
+    .shelf-top { padding: clamp(1rem, 3vw, 1.75rem); background: linear-gradient(115deg, #1b343d, #13262f 75%); }
+    .shelf-top h2 { font-size: clamp(1.4rem, 3vw, 2.15rem); }
+    #series-path { margin-top: .32rem; overflow-wrap: anywhere; }
+    .filters { margin-top: 1rem; }
+    .filters.actions { align-items: end; }
+    .filters .field { flex: 0 1 12.5rem; }
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+      gap: .85rem;
+      list-style: none;
+      padding: 0;
+      margin: .95rem 0 0;
+    }
+    .book {
+      min-width: 0;
+      padding: 1.08rem 1rem 1rem 1.22rem;
+      background: linear-gradient(140deg, #1a333b, #13262f 75%);
+      border-left: .22rem solid #5b9d8b;
+    }
+    .book h3 { font-size: 1.24rem; line-height: 1.35; }
+    .book header .series-name { margin-top: .24rem; font-size: .86rem; color: var(--muted); }
+    .book-meta { display: flex; flex-wrap: wrap; gap: .35rem .65rem; margin-block: .8rem; }
+    .tag { display: inline-flex; align-items: center; gap: .25rem; max-width: 100%; padding: .08rem .47rem; border: 1px solid var(--border); border-radius: .35rem; font-size: .85rem; overflow-wrap: anywhere; }
+    .tag span { min-width: 0; overflow-wrap: anywhere; }
+    .role { border-color: #47796c; background: #22463f; color: #bcf3dd; }
+    .book .actions { gap: .5rem .85rem; margin-top: .85rem; }
+    .book .actions a, .book .actions button, .small { font-size: .86rem; }
+    .pin { border-top: 1px solid var(--border); margin-top: .85rem; padding-top: .64rem; }
+    summary { cursor: pointer; }
+    .refs { margin: .5rem 0; display: grid; gap: .35rem; }
+    .refs div { min-width: 0; }
+    .refs dt { font-size: .83rem; color: var(--muted); }
+    .refs dd { margin: 0; overflow-wrap: anywhere; }
+    .refs code { font-size: .83rem; }
+    .empty { margin-top: .95rem; padding: 1.1rem; color: var(--muted); }
+    .pagination { justify-content: center; margin-top: .95rem; }
+    dialog {
+      position: fixed;
+      inset: 0 0 0 auto;
+      width: min(100%, 34rem);
+      max-width: none;
+      height: 100%;
+      height: 100dvh;
+      max-height: none;
+      margin: 0;
+      padding: 0;
+      border: 0;
+      border-left: 1px solid var(--border);
+      background: var(--surface);
+      box-shadow: -1rem 0 3.5rem #0006;
+      color: inherit;
+    }
+    dialog::backdrop { background: #020a10ba; }
+    .drawer-inner { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-height: 100%; max-height: 100%; }
+    .drawer-head, .drawer-body, .drawer-footer { padding: 1rem clamp(1rem, 3vw, 1.6rem); }
+    .drawer-head, .drawer-footer { background: #172d35; }
+    .drawer-head { border-bottom: 1px solid var(--border); }
+    .drawer-head .close { font-size: 1.35rem; line-height: 1; padding: .42rem .6rem; }
+    .drawer-body { overflow-y: auto; }
+    .drawer-body fieldset { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: .85rem; }
+    .drawer-body details { padding: .65rem; border: 1px solid var(--border); border-radius: .45rem; }
+    .drawer-footer { border-top: 1px solid var(--border); }
+    .drawer-footer .actions { justify-content: end; }
+    .drawer-status { margin: 0 0 .7rem; }
+    .drawer-status:empty { margin: 0; }
+    .ranks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .6rem; }
+    .tag-editor { display: grid; gap: .5rem; }
+    .tag-editor .field { flex: 1 1 12rem; }
+    .tag-editor .actions { align-items: end; }
+    .tag-editor .tag button { border: 0; background: transparent; padding: 0 .1rem; }
+    .tag-editor .book-meta { margin: 0; }
+    #drawer-refresh { margin-bottom: .65rem; }
+    #preview-body { display: grid; align-content: start; gap: 1rem; }
+    #preview-search .actions, #preview-query .actions { align-items: end; }
+    #preview-search .field { flex: 1 1 12rem; }
+    #preview-query .field { flex: 1 1 6rem; }
+    #preview-query > .field { margin-bottom: .65rem; }
+    #preview-results { display: grid; gap: .6rem; }
+    #preview-items { padding: 0; margin: 0; list-style: none; display: grid; gap: .45rem; }
+    #preview-items li { padding: .7rem; border-left: 2px solid #5b9d8b; background: #192f38; }
+    #latest-summary { margin-top: .95rem; }
+    #settings-body > *, #setting-detail > *, #publish-setting > * { margin-bottom: .85rem; }
+    #settings-browser > .spread { margin-bottom: .65rem; justify-content: start; }
+    .setting-list { margin-block: .55rem; padding: 2px; list-style: none; max-height: min(17rem, 40vh); overflow: auto; }
+    .setting-list li + li { margin-top: .45rem; }
+    .setting-list button { display: grid; width: 100%; text-align: left; gap: .2rem; overflow-wrap: anywhere; }
+    .setting-list button[aria-current="true"] { background: #244447; border-color: #8be2bf; }
+    #setting-detail { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+    #setting-content { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .setting-ref { margin: .45rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+    #publish-setting textarea { min-height: 5rem; resize: vertical; font-family: Consolas, monospace; }
+    #setting-impact-desk { display: grid; gap: .8rem; padding: .9rem; background: #101f29; border: 1px solid #29454e; border-radius: .65rem; }
+    #setting-impact-desk[hidden] { display: none; }
+    #setting-impact-desk h4, #setting-impact-desk p, #setting-impact-desk blockquote { margin: 0; }
+    .setting-comparison { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .65rem; }
+    .setting-proof { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; margin: .45rem 0; padding: .6rem .75rem; border-inline-start: 2px solid #4b7c80; background: #142a34; }
+    .setting-impact-item { display: grid; gap: .5rem; padding: .65rem 0; border-bottom: 1px solid #29454e; }
+    #setting-scene-text { min-height: 9rem; resize: vertical; line-height: 1.65; }
+    @media (max-width: 46rem) {
+      .layout { grid-template-columns: 1fr; }
+      .series-tree { max-height: 13rem; }
+      .filters .field { flex: 1 1 8.5rem; }
+    }
+    @media (max-width: 24rem) {
+      .ranks { grid-template-columns: 1fr; }
+      .drawer-footer .actions { justify-content: start; }
+    }
+  </style>
+</head>
+<body>
+  <header class="app-header">
+    <div class="wrap">
+      <span class="brand">小说工厂</span>
+      <a href="/author/world-draft">作者工作台</a>
+    </div>
+  </header>
+  <main class="wrap">
+    <h1 class="page-title">宇宙书架</h1>
+    <form class="panel" id="connect">
+      <div class="actions">
+        <label class="field">访问凭据<input id="token" type="password" autocomplete="off" required></label>
+        <button class="primary" type="submit">打开书架</button>
+      </div>
+    </form>
+    <p class="status" id="status" role="status" aria-atomic="true"></p>
+    <div class="layout" id="library" hidden>
+      <aside class="sidebar panel" aria-label="宇宙和系列">
+        <div class="spread">
+          <h2>宇宙</h2>
+          <button class="small" id="new-universe" type="button" hidden>新建宇宙</button>
+        </div>
+        <select id="universe" aria-label="选择宇宙"></select>
+        <div class="series-panel" id="series-panel" hidden>
+          <div class="spread">
+            <h2>系列</h2>
+            <button class="small" id="new-series" type="button" hidden>新建系列</button>
+          </div>
+          <nav aria-label="系列目录"><ul class="series-tree" id="series-tree"></ul></nav>
+        </div>
+      </aside>
+      <section class="shelf" aria-labelledby="universe-title">
+        <div class="shelf-top panel">
+          <div class="spread">
+            <div>
+              <h2 id="universe-title" tabindex="-1">选择宇宙</h2>
+              <p class="quiet" id="series-path" hidden></p>
+            </div>
+            <div class="actions">
+              <button id="open-settings" type="button" hidden>设定库</button>
+              <button id="rename-universe" type="button" hidden>重命名宇宙</button>
+              <button id="edit-series" type="button" hidden>编辑系列</button>
+              <button class="primary" id="new-membership" type="button" hidden>收录作品</button>
+            </div>
+          </div>
+          <div class="filters actions" id="filters" hidden>
+            <label class="field">排序视角
+              <select id="order-mode">
+                <option value="story">故事顺序</option>
+                <option value="publication">出版顺序</option>
+                <option value="reading">推荐阅读顺序</option>
+              </select>
+            </label>
+            <label class="field">题材分类<select id="category"></select></label>
+            <button id="refresh-shelf" type="button">刷新书架</button>
+          </div>
+          <form class="filters actions" id="catalog-search" hidden>
+            <label class="field">搜索授权作品的当前稿件与设定<input id="catalog-keyword" type="search" maxlength="100" required></label>
+            <button type="submit">搜索</button>
+            <button id="catalog-search-more" type="button" hidden>下一页</button>
+          </form>
+          <div id="catalog-results" role="region" aria-label="搜索结果" aria-live="polite"></div>
+        </div>
+        <p class="empty panel" id="empty" hidden></p>
+        <ul class="cards" id="books" aria-label="编排作品"></ul>
+        <nav class="pagination actions" id="pages" aria-label="书架分页" hidden>
+          <button id="previous" type="button">上一页</button>
+          <span id="page-number"></span>
+          <button id="next" type="button">下一页</button>
+        </nav>
+      </section>
+    </div>
+  </main>
+  <dialog id="drawer" aria-labelledby="drawer-title">
+    <form id="edit" class="drawer-inner">
+      <div class="drawer-head spread">
+        <h2 id="drawer-title"></h2>
+        <button id="close" class="close" type="button" aria-label="关闭编辑">×</button>
+      </div>
+      <div class="drawer-body" id="drawer-body">
+        <fieldset id="name-fields" hidden>
+          <label class="field">名称<input id="name" name="name" required></label>
+          <label class="field" id="parent-field">上级系列<select id="parent-series" name="parent"></select></label>
+        </fieldset>
+        <fieldset id="member-fields" hidden>
+          <label class="field">系列<select id="member-series" name="series" required></select></label>
+          <label class="field">作品与分支<select id="work" name="work" required></select></label>
+          <label><input id="historical" name="historical" type="checkbox"> 指定历史世界版本</label>
+          <label class="field" id="history-field" hidden>历史世界版本 ID
+            <input id="history-revision" name="revision" spellcheck="false" autocomplete="off">
+          </label>
+          <details>
+            <summary>编排引用的世界版本</summary>
+            <dl class="refs" id="drawer-ref"></dl>
+          </details>
+          <label class="field">作品定位
+            <select id="role" name="role">
+              <option value="MAIN">主线</option>
+              <option value="PREQUEL">前传</option>
+              <option value="SPINOFF">衍生</option>
+              <option value="EXTRA">番外</option>
+              <option value="PARALLEL">平行故事</option>
+              <option value="CROSSOVER">联动</option>
+            </select>
+          </label>
+          <div class="ranks">
+            <label class="field">故事排序<input id="story-order" name="story" type="number" min="0" max="2147483647" step="1"></label>
+            <label class="field">出版排序<input id="publication-order" name="publication" type="number" min="0" max="2147483647" step="1"></label>
+            <label class="field">阅读排序<input id="reading-order" name="reading" type="number" min="0" max="2147483647" step="1"></label>
+          </div>
+          <div class="tag-editor">
+            <div class="actions">
+              <label class="field">题材分类<input id="new-tag" name="tag" autocomplete="off"></label>
+              <button id="add-tag" type="button">添加分类</button>
+            </div>
+            <div class="book-meta" id="member-tags" aria-label="已添加的分类"></div>
+          </div>
+        </fieldset>
+        <div id="latest-summary" class="quiet" hidden></div>
+      </div>
+      <div class="drawer-footer">
+        <p class="status drawer-status" id="drawer-status" role="status" aria-atomic="true"></p>
+        <button id="drawer-refresh" type="button" hidden>读取书架最新版</button>
+        <div class="actions">
+          <button class="danger" id="remove-membership" type="button" hidden>移出系列</button>
+          <button id="cancel" type="button">取消</button>
+          <button class="primary" id="save" type="submit">保存</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="preview" aria-labelledby="preview-title">
+    <div class="drawer-inner">
+      <div class="drawer-head spread">
+        <h2 id="preview-title"></h2>
+        <button id="close-preview" class="close" type="button" aria-label="关闭世界预览">×</button>
+      </div>
+      <div class="drawer-body" id="preview-body">
+        <details>
+          <summary>预览所用的世界版本</summary>
+          <dl class="refs" id="preview-ref"></dl>
+        </details>
+        <form id="preview-search">
+          <div class="actions">
+            <label class="field">实体名称<input id="preview-name" type="search" maxlength="120"></label>
+            <button type="submit">搜索实体</button>
+          </div>
+        </form>
+        <form id="preview-query">
+          <label class="field">实体<select id="preview-entity" required></select></label>
+          <div class="actions">
+            <label class="field">故事刻度<input id="preview-tick" type="number" step="1" value="0" required></label>
+            <label class="field">阶段<input id="preview-phase" type="number" min="0" max="2147483647" step="1" value="0" required></label>
+            <button id="preview-run" class="primary" type="submit">查询</button>
+          </div>
+        </form>
+        <section id="preview-results" aria-labelledby="preview-result-title" hidden>
+          <h3 id="preview-result-title" tabindex="-1"></h3>
+          <p id="preview-context" class="quiet small"></p>
+          <ul id="preview-items"></ul>
+          <nav id="preview-pages" class="actions pagination" aria-label="世界预览分页" hidden>
+            <button id="preview-previous" type="button">上一页</button>
+            <span id="preview-page-number"></span>
+            <button id="preview-next" type="button">下一页</button>
+          </nav>
+        </section>
+      </div>
+      <div class="drawer-footer">
+        <p class="status drawer-status" id="preview-status" role="status" aria-atomic="true"></p>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="settings" aria-labelledby="settings-title">
+    <div class="drawer-inner">
+      <div class="drawer-head spread">
+        <div>
+          <h2 id="settings-title" tabindex="-1">设定库</h2>
+          <p class="quiet" id="settings-universe"></p>
+        </div>
+        <button id="close-settings" class="close" type="button" aria-label="关闭设定库">×</button>
+      </div>
+      <div class="drawer-body" id="settings-body">
+        <div id="settings-browser">
+          <div class="spread">
+            <button id="settings-back" type="button" hidden>返回设定列表</button>
+            <button id="new-setting" type="button" hidden>发布新设定</button>
+          </div>
+          <label class="field">目标作品编排<select id="setting-target"></select></label>
+          <ul class="setting-list" id="settings-list" aria-label="设定与版本"></ul>
+          <p class="quiet" id="settings-empty" hidden></p>
+          <nav class="actions pagination" id="settings-pages" aria-label="设定库分页" hidden>
+            <button id="settings-previous" type="button">上一页</button>
+            <span id="settings-page-number"></span>
+            <button id="settings-next" type="button">下一页</button>
+          </nav>
+          <section id="setting-detail" aria-labelledby="setting-detail-title" hidden>
+            <h3 id="setting-detail-title" tabindex="-1"></h3>
+            <p id="setting-detail-meta" class="quiet"></p>
+            <p id="setting-content"></p>
+            <details>
+              <summary>来源、资料和审核</summary>
+              <dl class="refs" id="setting-source-ref"></dl>
+              <p class="quiet">世界资料引用</p><pre class="setting-ref" id="setting-dossier-ref"></pre>
+              <p class="quiet">独立审核引用</p><pre class="setting-ref" id="setting-review-ref"></pre>
+              <a id="setting-source-link">打开来源工作台</a>
+            </details>
+            <div id="setting-pin-info" hidden>
+              <p id="setting-pin-state"></p>
+              <dl class="refs" id="setting-pin-ref"></dl>
+            </div>
+            <section id="setting-impact-desk" aria-labelledby="setting-impact-title" hidden>
+              <div class="spread"><h4 id="setting-impact-title">引用与一致性</h4>
+                <button id="reload-setting-impacts" type="button">刷新</button></div>
+              <p class="quiet" id="setting-impact-summary"></p>
+              <div class="setting-comparison" id="setting-comparison"></div>
+              <section id="setting-pin-editor" hidden>
+              <p class="quiet">采纳时绑定目标分支的当前世界版本，并为受影响段落建立核对记录。</p>
+              <dl class="refs" id="setting-head-ref"></dl>
+              <button id="pin-setting" class="primary" type="button">采纳此版本</button>
+              </section>
+              <div id="setting-usages"></div>
+              <button id="more-setting-usages" type="button" hidden>下一页引用</button>
+              <div id="setting-impact-list"></div>
+              <button id="more-setting-impacts" type="button" hidden>下一页核对</button>
+              <section id="setting-passage-editor" hidden>
+                <label class="field">章场<select id="setting-scene"></select></label>
+                <div class="actions">
+                  <button id="setting-first-scenes" type="button" hidden>返回首批章场</button>
+                  <button id="setting-next-scenes" type="button" hidden>下一批章场</button>
+                  <button id="reload-setting-scene" type="button" hidden>重读正文</button>
+                </div>
+                <label class="field" id="setting-scene-proof" hidden>选择正文中的引用段落
+                  <textarea id="setting-scene-text" readonly></textarea>
+                </label>
+                <button id="record-setting-usage" type="button" hidden>登记选中的正文引用</button>
+                <section id="setting-review-editor" hidden>
+                  <p class="quiet" id="setting-review-label" tabindex="-1"></p>
+                  <div class="actions">
+                    <label class="field">分派给<select id="setting-assignee"></select></label>
+                    <button id="assign-setting-impact" type="button">确认分派</button>
+                  </div>
+                  <label class="field">复核结果
+                    <select id="setting-review-decision"><option value="CORRECTED">已修订段落</option><option value="COMPATIBLE">原文兼容</option></select>
+                  </label>
+                  <label class="field">复核依据<input id="setting-review-reason"></label>
+                  <div class="actions">
+                    <button id="recheck-setting-impact" type="button">复核选中的正文</button>
+                    <button id="close-setting-impact" type="button">关闭核对</button>
+                  </div>
+                </section>
+              </section>
+            </section>
+            <button id="new-setting-version" type="button" hidden>发布新版本</button>
+          </section>
+        </div>
+        <form id="publish-setting" hidden>
+          <div class="spread">
+            <h3 id="publish-setting-title"></h3>
+            <button id="cancel-setting-publication" type="button">返回</button>
+          </div>
+          <label class="field">设定名称<input name="title" id="setting-name" required></label>
+          <label class="field">分类<input name="category" id="setting-category" required></label>
+          <label class="field">来源作品编排<select name="source" id="setting-source" required></select></label>
+          <details>
+            <summary>来源编排固定的世界版本</summary>
+            <dl class="refs" id="publication-source-ref"></dl>
+            <a id="publication-source-link" hidden>打开来源工作台</a>
+          </details>
+          <label class="field">资料章节
+            <select name="section" id="setting-section">
+              <option value="geography">地理</option>
+              <option value="history">历史</option>
+              <option value="institutions">组织与制度</option>
+              <option value="resources">资源</option>
+              <option value="powers">能力体系</option>
+            </select>
+          </label>
+          <p class="quiet">从来源作品的生产记录复制世界资料和独立审核的完整 JSON 引用。</p>
+          <label class="field">世界资料引用<textarea name="dossier" id="setting-dossier" spellcheck="false" required></textarea></label>
+          <label class="field">独立审核引用<textarea name="review" id="setting-review" spellcheck="false" required></textarea></label>
+          <button class="primary" id="save-setting" type="submit">发布设定版本</button>
+        </form>
+      </div>
+      <div class="drawer-footer">
+        <p class="status drawer-status" id="settings-status" role="status" aria-atomic="true"></p>
+        <button id="refresh-settings" type="button" hidden>读取最新版</button>
+      </div>
+    </div>
+  </dialog>
+  <script>
+    "use strict";
+    const el = (id) => document.getElementById(id);
+    const desktop = location.hostname === "novelfactory.local" && parent !== window ? parent.NovelHost : null;
+    const modes = {
+      story: ["故事顺序", "story_order"],
+      publication: ["出版顺序", "publication_order"],
+      reading: ["推荐阅读顺序", "reading_order"],
+    };
+    const roles = Object.fromEntries([...el("role").options].map(({ value, text }) => [value, text]));
+    const sectionNames = Object.fromEntries([...el("setting-section").options].map(({ value, text }) => [value, text]));
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const emptySelection = { universeId: "", seriesId: "", orderMode: "story", category: "" };
+    const pageSize = 24;
+    const drawer = el("drawer");
+    const preview = el("preview");
+    const settings = el("settings");
+    let token = "",
+      selection = { ...emptySelection },
+      page,
+      cursorTrail = [null],
+      draft,
+      previewState,
+      settingsState,
+      busy = false,
+      focusAfter;
+
+    function node(tag, text = "", className = "") {
+      const result = document.createElement(tag);
+      if (text) result.textContent = text;
+      if (className) result.className = className;
+      return result;
+    }
+
+    function button(text, click, className) {
+      const control = node("button", text, className);
+      control.type = "button";
+      control.onclick = click;
+      return control;
+    }
+
+    function notice(text, target = el("status"), error = false) {
+      target.dataset.tone = error ? "error" : "normal";
+      target.textContent = text;
+    }
+
+    function errorMessage(error) {
+      return {
+        VIEW_DENIED: "当前凭据无法访问或修改这条书架记录。",
+        AUTH_REQUIRED: "请检查访问凭据。",
+        INVALID_ARGUMENT: "请核对输入。作品、分支和世界版本必须对应。",
+        LIBRARY_VERSION_CONFLICT: "书架已有新版本。你的表单已保留。",
+        LIBRARY_SETTING_REVIEW_REQUIRED: "请选择对该版本世界资料作出通过决定的独立审核。",
+        LIBRARY_SETTING_IDENTITY_CONFLICT: "发布新版本时沿用设定名称和分类。",
+        SETTING_PIN_CONFLICT: "采纳版本已变化，请刷新后重新选择。",
+        SETTING_REVIEW_CONFLICT: "核对记录已变化，请刷新后重新选择。",
+        SETTING_REVIEW_STALE: "复核后的正文或世界版本已更新。请重读正文并再次复核。",
+        DRAFT_VERSION_CONFLICT: "正文版本已改变，请重读正文并重新选择段落。",
+        INVALID_EVIDENCE: "所选段落无法匹配当前正文，请重新选择。",
+      }[error.message] || error.message;
+    }
+
+    async function api(action, payload) {
+      if (desktop) {
+        try {
+          const result = await desktop.request("library." + (action === "setting_read" ? "settingRead" : action), payload);
+          if (action === "update") parent.dispatchEvent(new Event("nf:libraryUpdated"));
+          return result;
+        } catch (error) {
+          throw Error(error.code || error.message);
+        }
+      }
+      const response = await fetch("/api/v1/library/" + action, {
+        method: "POST",
+        headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify(payload),
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok) throw Error(data?.error?.code || data?.code || "请求失败（HTTP " + response.status + "）");
+      if (!data) throw Error("服务器返回的数据无法读取。");
+      return data;
+    }
+
+    async function run(task, target = el(drawer.open ? "drawer-status" : preview.open ? "preview-status" : settings.open ? "settings-status" : "status")) {
+      if (busy) return;
+      busy = true;
+      focusAfter = null;
+      const active = document.activeElement;
+      const panels = [el("connect"), el("library"), el("drawer-body"), el("preview-body"), el("settings-body")];
+      for (const panel of panels) panel.inert = true;
+      const dialog = [drawer, preview, settings].find((item) => item.open);
+      dialog?.setAttribute("aria-busy", "true");
+      try {
+        await task();
+      } catch (error) {
+        notice(errorMessage(error), target, true);
+      } finally {
+        for (const panel of panels) panel.inert = false;
+        dialog?.removeAttribute("aria-busy");
+        busy = false;
+        (focusAfter || active)?.focus({ preventScroll: !focusAfter });
+      }
+    }
+
+    function selectOptions(control, items, selected, placeholder) {
+      const options = items.map(([value, label]) => new Option(label, value));
+      if (placeholder !== undefined) options.unshift(new Option(placeholder, ""));
+      control.replaceChildren(...options);
+      control.value = selected;
+    }
+
+    async function loadPage(next = selection, trail = [null]) {
+      const { universeId, seriesId, orderMode, category } = next;
+      const query = {};
+      if (universeId) {
+        query.universe_id = universeId;
+        query.order_mode = orderMode;
+        query.page_size = pageSize;
+        if (seriesId) query.series_id = seriesId;
+        if (category) query.category = category;
+        if (trail.at(-1)) query.cursor = trail.at(-1);
+      }
+      page = await api("list", query);
+      cursorTrail = trail;
+      selection = next;
+      const scope = searchScope();
+      if (catalogSearch?.scope !== scope) {
+        catalogSearch = null;
+        el("catalog-results").replaceChildren();
+        el("catalog-search-more").hidden = true;
+      }
+      render();
+    }
+
+    function seriesPath(id) {
+      const titles = [];
+      const known = new Map(page.series.map((entry) => [entry.series_id, entry]));
+      while (known.has(id)) {
+        const item = known.get(id);
+        known.delete(id);
+        titles.unshift(item.title);
+        id = item.parent_series_id;
+      }
+      return titles.join(" / ");
+    }
+
+    function renderTree() {
+      const list = el("series-tree");
+      const idSet = new Set(page.series.map(({ series_id }) => series_id));
+      const children = new Map();
+      for (const item of page.series) {
+        const parent = idSet.has(item.parent_series_id) ? item.parent_series_id : null;
+        if (!children.has(parent)) children.set(parent, []);
+        children.get(parent).push(item);
+      }
+      function entry(id, title) {
+        const li = node("li");
+        const select = button(title, () => run(() => browse({ ...selection, seriesId: id })));
+        if (id === selection.seriesId) select.setAttribute("aria-current", "true");
+        li.append(select);
+        if (children.has(id)) {
+          const nested = node("ul");
+          nested.append(...children.get(id).map(({ series_id, title }) => entry(series_id, title)));
+          li.append(nested);
+        }
+        return li;
+      }
+      list.replaceChildren(entry("", "全部系列"), ...(children.get(null) || []).map(
+        ({ series_id, title }) => entry(series_id, title),
+      ));
+    }
+
+    function refItems(ref) {
+      if (!ref) return [];
+      return [
+        ["作品 ID", ref.work_id],
+        ["分支 ID", ref.branch_id],
+        ["世界版本 ID", ref.world_revision_id || "待填写"],
+      ].map(([label, value]) => {
+        const row = node("div");
+        const data = node("dd");
+        data.append(node("code", value));
+        row.append(node("dt", label), data);
+        return row;
+      });
+    }
+
+    function workLink(ref) {
+      const params = new URLSearchParams({
+        work: ref.work_id,
+        branch: ref.branch_id,
+        revision: ref.world_revision_id,
+      });
+      return "/author/world-draft?" + params;
+    }
+
+    function sameWorldRef(a, b) {
+      return a && b && ["work_id", "branch_id", "world_revision_id"].every((key) => a[key] === b[key]);
+    }
+
+    function renderBook(member, canEdit) {
+      const card = node("li", "", "book panel");
+      const heading = node("header");
+      heading.append(node("h3", member.title));
+      if (!selection.seriesId) {
+        const path = seriesPath(member.series_id);
+        if (path) heading.append(node("p", path, "series-name"));
+      }
+      const metadata = node("p", "", "book-meta");
+      metadata.append(node("span", roles[member.canon_role] || member.canon_role, "tag role"));
+      for (const category of member.categories) metadata.append(node("span", category, "tag"));
+      const [label, key] = modes[selection.orderMode];
+      const rank = node("p", label + " · " + (member[key] ?? "未排定"), "quiet small");
+      const actions = node("div", "", "actions");
+      const link = node("a", "打开作者工作台");
+      link.href = workLink(member.world_ref);
+      if (!desktop) actions.append(link);
+      actions.append(button("世界预览", () => openPreview(member)));
+      if (canEdit) actions.append(button("编辑编排", () => openEditor("put_membership", member)));
+      const pin = node("details", "", "pin");
+      const refs = node("dl", "", "refs");
+      refs.append(...refItems(member.world_ref));
+      const copy = button("复制编号", async () => {
+        try {
+          const { work_id, branch_id, world_revision_id } = member.world_ref;
+          await navigator.clipboard.writeText([work_id, branch_id, world_revision_id].join("\n"));
+          notice("已复制作品、分支和世界版本编号。");
+        } catch {
+          notice("可选中世界版本里的编号复制。", el("status"), true);
+        }
+      }, "small");
+      pin.append(node("summary", "世界版本"), refs, copy);
+      card.append(heading, metadata, rank, actions, pin);
+      return card;
+    }
+
+    function render() {
+      el("catalog-search").hidden = !selection.universeId;
+      const { universes, universe, series, memberships, eligible_works, next_cursor } = page;
+      const canEdit = Boolean(universe?.can_edit);
+      const canAttach = canEdit && series.length > 0 && eligible_works.length > 0;
+      selectOptions(el("universe"), universes.map(({ universe_id, title }) => [universe_id, title]), selection.universeId, "请选择宇宙");
+      el("new-universe").hidden = !page.can_create;
+      el("series-panel").hidden = !universe;
+      el("new-series").hidden = !canEdit;
+      el("rename-universe").hidden = !canEdit;
+      el("edit-series").hidden = !canEdit || !selection.seriesId;
+      el("new-membership").hidden = !canAttach;
+      el("open-settings").hidden = !universe;
+      el("universe-title").textContent = universe?.title || (universes.length ? "选择宇宙" : "书架暂无宇宙");
+      const path = seriesPath(selection.seriesId);
+      el("series-path").textContent = path;
+      el("series-path").hidden = !path;
+      el("filters").hidden = !universe || !series.length;
+      el("order-mode").value = selection.orderMode;
+      const tags = new Set(page.categories || []);
+      if (selection.category) tags.add(selection.category);
+      selectOptions(el("category"), [...tags].map((tag) => [tag, tag]), selection.category, "全部分类");
+      renderTree();
+      el("books").replaceChildren(...memberships.map((member) => renderBook(member, canEdit)));
+      el("empty").hidden = !universe || memberships.length > 0;
+      el("empty").textContent = selection.category
+        ? "当前题材分类没有匹配的作品。"
+        : series.length
+          ? "当前范围暂无作品编排。"
+          : "这个宇宙暂无系列。";
+      el("pages").hidden = cursorTrail.length === 1 && !next_cursor;
+      el("previous").disabled = cursorTrail.length === 1;
+      el("next").disabled = !next_cursor;
+      el("page-number").textContent = "第 " + cursorTrail.length + " 页";
+    }
+
+    let catalogSearch = null;
+
+    function searchScope() {
+      return [selection.universeId, selection.seriesId].join("/");
+    }
+
+    async function searchCatalog(keyword, after) {
+      const scope = searchScope();
+      const active = catalogSearch = { scope, keyword };
+      const result = el("catalog-results");
+      const more = el("catalog-search-more");
+      more.hidden = true;
+      const input = { universe_id: selection.universeId, keyword, after };
+      if (selection.seriesId) input.series_id = selection.seriesId;
+      try {
+        const reply = await api("search", input);
+        if (catalogSearch !== active || searchScope() !== scope) return;
+        active.next = reply.next_cursor;
+        more.hidden = !active.next;
+        if (!reply.results.length) {
+          result.replaceChildren(node("p", "这一页没有匹配的稿件、设定或批注。", "quiet"));
+          return;
+        }
+        const list = node("ul", "", "cards");
+        for (const hit of reply.results) {
+          const card = node("li", "", "panel");
+          const { title, volume, chapter, position } = hit.placement || {};
+          const source = node("div");
+          const open = button("查阅原文", async () => {
+            open.disabled = true;
+            try {
+              const original = await api("search_read", {
+                universe_id: input.universe_id, revision_ref: hit.revision_ref, world_ref: hit.world_ref,
+                ...(hit.scene_id ? { scene_id: hit.scene_id } : {}),
+              });
+              if (catalogSearch !== active) return;
+              const value = hit.field === "title" ? original.fields.placement?.title : hit.field === "annotation" ?
+                original.annotations.find((annotation) => annotation.annotation_id === hit.annotation_id)?.message :
+                original.fields[hit.field];
+              const prose = node("div", typeof value === "string" ? value : "", "setting-copy");
+              source.replaceChildren(prose);
+            } catch (error) {
+              if (catalogSearch === active) source.replaceChildren(node("p", errorMessage(error)));
+            } finally {
+              open.disabled = false;
+            }
+          }, "small");
+          card.append(node("h3", hit.work_title + " · " + (title || "设定草稿")),
+                      node("p", hit.scene_id ? `卷 ${volume} · 章 ${chapter} · 场 ${position}` : hit.field, "quiet"),
+                      node("blockquote", hit.excerpt),
+                      node("p", "修订 " + hit.revision_ref.artifact_revision_id + " · 原文字位 " + hit.start + "–" + hit.end, "quiet"),
+                      open, source);
+          list.append(card);
+        }
+        result.replaceChildren(list);
+      } catch (error) {
+        if (catalogSearch === active) result.replaceChildren(node("p", errorMessage(error)));
+      }
+    }
+
+    el("catalog-search").onsubmit = (event) => {
+      event.preventDefault();
+      void searchCatalog(el("catalog-keyword").value.trim());
+    };
+    el("catalog-search-more").onclick = () => {
+      if (catalogSearch?.next) void searchCatalog(catalogSearch.keyword, catalogSearch.next);
+    };
+
+    async function browse(next, trail) {
+      if (next === selection && !trail) return;
+      try {
+        await loadPage(next, trail);
+        notice("");
+      } catch (error) {
+        if (error.message !== "LIBRARY_VERSION_CONFLICT" || !trail?.at(-1)) throw error;
+        await loadPage(next);
+        notice("书架已有新版本，已返回第一页。");
+      }
+      focusAfter = el("universe-title");
+    }
+
+    async function changeSelection(control, name, next) {
+      try {
+        await browse(next);
+        focusAfter = control;
+      } catch (error) {
+        control.value = selection[name];
+        throw error;
+      }
+    }
+
+    async function connectLibrary() {
+      try {
+        await loadPage({ ...emptySelection });
+      } catch (error) {
+        token = "";
+        throw error;
+      }
+      el("token").value = "";
+      el("connect").hidden = true;
+      el("library").hidden = false;
+      focusAfter = el("universe");
+      const first = page.universes[0];
+      if (first) await loadPage({ ...selection, universeId: first.universe_id });
+      notice("");
+    }
+
+    el("connect").onsubmit = (event) => {
+      event.preventDefault();
+      token = el("token").value.trim();
+      run(connectLibrary);
+    };
+
+    el("universe").onchange = ({ target }) => run(() => changeSelection(target, "universeId", {
+      ...emptySelection, orderMode: selection.orderMode, universeId: target.value,
+    }));
+    el("order-mode").onchange = ({ target }) => run(() => changeSelection(target, "orderMode", {
+      ...selection, orderMode: target.value,
+    }));
+    el("category").onchange = ({ target }) => run(() => changeSelection(target, "category", {
+      ...selection, category: target.value,
+    }));
+    el("refresh-shelf").onclick = () => run(() => browse({ ...selection }));
+    el("previous").onclick = () => run(() => browse(selection, cursorTrail.slice(0, -1)));
+    el("next").onclick = () => run(() => browse(selection, [...cursorTrail, page.next_cursor]));
+
+    function workKey({ work_id, branch_id }) {
+      return work_id + "/" + branch_id;
+    }
+
+    function parentOptions(item) {
+      const known = new Map(page.series.map(({ series_id, parent_series_id }) => [series_id, parent_series_id]));
+      return page.series.filter(({ series_id }) => {
+        if (!item) return true;
+        let current = series_id;
+        const visited = new Set();
+        while (current && !visited.has(current)) {
+          if (current === item.series_id) return false;
+          visited.add(current);
+          current = known.get(current);
+        }
+        return true;
+      }).map(({ series_id }) => [series_id, seriesPath(series_id)]);
+    }
+
+    function drawTags() {
+      const chips = draft.tags.map((name, index) => {
+        const chip = node("span", "", "tag");
+        const remove = button("×", () => {
+          draft.tags.splice(index, 1);
+          drawTags();
+          el("new-tag").focus();
+        });
+        remove.setAttribute("aria-label", "移除分类 " + name);
+        chip.append(node("span", name), remove);
+        return chip;
+      });
+      el("member-tags").replaceChildren(...chips);
+    }
+
+    function currentPin() {
+      const selected = draft.works.get(el("work").value);
+      if (!selected) return null;
+      if (!el("historical").checked) return selected.world_ref;
+      return { ...selected.world_ref, world_revision_id: el("history-revision").value.trim().toLowerCase() };
+    }
+
+    function drawPin() {
+      const historical = el("historical").checked;
+      el("history-field").hidden = !historical;
+      el("history-revision").disabled = !historical;
+      el("history-revision").required = historical;
+      el("drawer-ref").replaceChildren(...refItems(currentPin()));
+    }
+
+    function showMember(member) {
+      const seriesId = member?.series_id || selection.seriesId || page.series[0]?.series_id;
+      selectOptions(el("member-series"), page.series.map(({ series_id }) => [series_id, seriesPath(series_id)]), seriesId || "", "请选择系列");
+      const works = new Map(page.eligible_works.map((work) => [workKey(work.world_ref), work]));
+      const originalKey = member ? workKey(member.world_ref) : "";
+      if (member && !works.has(originalKey)) works.set(originalKey, member);
+      const choices = [...works].map(([key, { title, world_ref }]) => [
+        key, title + " · 分支 " + world_ref.branch_id.slice(0, 8),
+      ]);
+      draft.works = works;
+      selectOptions(el("work"), choices, originalKey || (choices.length === 1 ? choices[0][0] : ""), "请选择作品与分支");
+      const branchHead = works.get(originalKey)?.world_ref.world_revision_id;
+      el("historical").checked = Boolean(member && member.world_ref.world_revision_id !== branchHead);
+      el("history-revision").value = el("historical").checked ? member.world_ref.world_revision_id : "";
+      el("role").value = member?.canon_role || "MAIN";
+      for (const [mode, [, key]] of Object.entries(modes)) el(mode + "-order").value = member?.[key] ?? "";
+      el("new-tag").value = "";
+      draft.tags = [...(member?.categories || [])];
+      drawPin();
+      drawTags();
+    }
+
+    function formSnapshot() {
+      return JSON.stringify([[...new FormData(el("edit"))], draft.tags]);
+    }
+
+    function openEditor(kind, item = null) {
+      if (busy || (kind === "create_universe" ? !page.can_create : !page.universe?.can_edit)) return;
+      const isMember = kind === "put_membership";
+      const isSeries = kind === "put_series";
+      draft = {
+        kind,
+        item,
+        id: item?.membership_id || item?.series_id || crypto.randomUUID(),
+        universeId: kind === "create_universe" ? crypto.randomUUID() : page.universe.universe_id,
+        epoch: kind === "create_universe" ? 0 : page.universe.epoch,
+      };
+      el("drawer-title").textContent = {
+        create_universe: "新建宇宙",
+        rename_universe: "重命名宇宙",
+        put_series: item ? "编辑系列" : "新建系列",
+        put_membership: item ? "编辑编排" : "收录作品",
+      }[kind];
+      for (const [id, visible] of [["name-fields", !isMember], ["member-fields", isMember]]) {
+        el(id).hidden = !visible;
+        el(id).disabled = !visible;
+      }
+      el("parent-field").hidden = !isSeries;
+      el("parent-series").disabled = !isSeries;
+      if (isMember) showMember(item);
+      else {
+        el("name").value = item?.title || "";
+        if (isSeries) {
+          const parent = item ? item.parent_series_id : selection.seriesId;
+          selectOptions(el("parent-series"), parentOptions(item), parent || "", "无上级系列");
+        }
+      }
+      el("remove-membership").hidden = !isMember || !item;
+      el("remove-membership").disabled = false;
+      el("drawer-refresh").hidden = true;
+      el("latest-summary").hidden = true;
+      el("save").disabled = false;
+      el("save").textContent = "保存";
+      notice("", el("drawer-status"));
+      draft.initial = formSnapshot();
+      drawer.showModal();
+      el(isMember ? "member-series" : "name").focus();
+    }
+
+    function closeEditor() {
+      if (busy) return;
+      if (draft.receipt || formSnapshot() === draft.initial || confirm("放弃尚未保存的书架修改？")) drawer.close();
+    }
+
+    function validateText(text, max, label) {
+      const value = text.trim();
+      if (!value || [...value].length > max || value.includes("\0")) throw Error(label + "须为 1 至 " + max + " 字符。");
+      return value;
+    }
+
+    function tagsWithInput() {
+      const value = el("new-tag").value.trim();
+      if (!value) return [...draft.tags];
+      const tag = validateText(value, 48, "题材分类");
+      if (draft.tags.includes(tag)) return [...draft.tags];
+      if (draft.tags.length >= 12) throw Error("每笔编排最多可添加 12 个题材分类。");
+      return [...draft.tags, tag];
+    }
+
+    function addTag() {
+      try {
+        draft.tags = tagsWithInput();
+        el("new-tag").value = "";
+        drawTags();
+        notice("", el("drawer-status"));
+      } catch (error) {
+        notice(errorMessage(error), el("drawer-status"), true);
+      }
+      el("new-tag").focus();
+    }
+
+    function changeFromEditor() {
+      const { kind, id } = draft;
+      if (kind === "put_membership") {
+        const worldRef = currentPin();
+        if (!worldRef || !uuid.test(worldRef.world_revision_id)) throw Error("请填写有效的历史世界版本 ID。");
+        const change = {
+          kind,
+          membership_id: id,
+          series_id: el("member-series").value,
+          world_ref: worldRef,
+          canon_role: el("role").value,
+          categories: tagsWithInput(),
+        };
+        for (const [mode, [, key]] of Object.entries(modes)) {
+          const input = el(mode + "-order");
+          change[key] = input.value === "" ? null : input.valueAsNumber;
+        }
+        return change;
+      }
+      const title = validateText(el("name").value, 128, "名称");
+      if (kind !== "put_series") return { kind, title };
+      return { kind, series_id: id, parent_series_id: el("parent-series").value || null, title };
+    }
+
+    function showLatest() {
+      const { item, kind } = draft;
+      const summary = el("latest-summary");
+      summary.hidden = !item;
+      if (!item) return;
+      let entries;
+      if (kind === "put_membership") {
+        const latest = page.memberships.find(({ membership_id }) => membership_id === item.membership_id);
+        entries = latest
+          ? [
+            ["系列", seriesPath(latest.series_id)],
+            ["作品定位", roles[latest.canon_role]],
+            ["世界版本", latest.world_ref.world_revision_id],
+            ...Object.values(modes).map(([label, key]) => [label, String(latest[key] ?? "未排定")]),
+            ["题材分类", latest.categories.join("、") || "未分类"],
+          ]
+          : [["当前页", "未显示这笔编排。可通过系列和筛选条件核对。"]];
+      } else if (kind === "put_series") {
+        const latest = page.series.find(({ series_id }) => series_id === item.series_id);
+        entries = [["当前系列", latest ? seriesPath(latest.series_id) : "该系列已不可见。"]];
+      } else {
+        entries = [["当前宇宙名称", page.universe.title]];
+      }
+      const list = node("dl", "", "refs");
+      for (const [label, value] of entries) {
+        const row = node("div");
+        row.append(node("dt", label), node("dd", value));
+        list.append(row);
+      }
+      const details = node("details");
+      details.open = true;
+      details.append(node("summary", "书架最新版"), list);
+      summary.replaceChildren(details);
+    }
+
+    async function refreshEditor() {
+      await loadPage(selection);
+      if (!page.universe?.can_edit) {
+        notice("当前凭据的编辑权限已变化。你的表单仍保留。", el("drawer-status"), true);
+        return;
+      }
+      draft.epoch = page.universe.epoch;
+      draft.pending = null;
+      el("drawer-refresh").hidden = true;
+      el("save").disabled = false;
+      el("remove-membership").disabled = false;
+      showLatest();
+      focusAfter = el("latest-summary").querySelector("summary") || el("save");
+      notice("已读取书架最新版。请核对后保存。", el("drawer-status"));
+    }
+
+    async function finishUpdate() {
+      const { change, receipt } = draft;
+      const next = change.kind === "create_universe"
+        ? { ...emptySelection, universeId: receipt.universe_id }
+        : { ...selection, universeId: receipt.universe_id };
+      if (change.kind === "put_series" || change.kind === "put_membership") next.seriesId = change.series_id;
+      try {
+        await loadPage(next);
+      } catch (error) {
+        el("save").textContent = "重新读取书架";
+        el("remove-membership").disabled = true;
+        el("name-fields").disabled = true;
+        el("member-fields").disabled = true;
+        notice("已保存修改，读取书架失败。请重试读取。", el("drawer-status"), true);
+        return;
+      }
+      drawer.close();
+      focusAfter = el("universe-title");
+      notice(change.kind === "remove_membership" ? "作品已移出此系列。" : "书架已更新。");
+    }
+
+    async function saveUpdate(change) {
+      const request = { universe_id: draft.universeId, expected_epoch: draft.epoch, change };
+      const signature = JSON.stringify(request);
+      if (draft.pending?.signature !== signature) draft.pending = { signature, key: crypto.randomUUID() };
+      try {
+        draft.receipt = await api("update", { ...request, idempotency_key: draft.pending.key });
+      } catch (error) {
+        if (error.message !== "LIBRARY_VERSION_CONFLICT") throw error;
+        el("drawer-refresh").hidden = false;
+        el("save").disabled = true;
+        el("remove-membership").disabled = true;
+        focusAfter = el("drawer-refresh");
+        notice(errorMessage(error), el("drawer-status"), true);
+        return;
+      }
+      draft.change = change;
+      await finishUpdate();
+    }
+
+    el("new-universe").onclick = () => openEditor("create_universe");
+    el("rename-universe").onclick = () => openEditor("rename_universe", page.universe);
+    el("new-series").onclick = () => openEditor("put_series");
+    el("edit-series").onclick = () => openEditor("put_series", page.series.find(({ series_id }) => series_id === selection.seriesId));
+    el("new-membership").onclick = () => openEditor("put_membership");
+    el("close").onclick = el("cancel").onclick = closeEditor;
+    drawer.oncancel = (event) => { event.preventDefault(); closeEditor(); };
+    el("work").onchange = () => {
+      el("historical").checked = false;
+      el("history-revision").value = "";
+      drawPin();
+    };
+    el("historical").onchange = el("history-revision").oninput = drawPin;
+    el("add-tag").onclick = addTag;
+    el("new-tag").onkeydown = (event) => {
+      if (event.key === "Enter" && !event.isComposing) {
+        event.preventDefault();
+        addTag();
+      }
+    };
+    el("drawer-refresh").onclick = () => run(refreshEditor);
+    el("edit").onsubmit = (event) => {
+      event.preventDefault();
+      run(() => draft.receipt ? finishUpdate() : saveUpdate(changeFromEditor()));
+    };
+    el("remove-membership").onclick = () => {
+      if (!busy && confirm("将这笔作品编排移出此系列？")) {
+        run(() => saveUpdate({ kind: "remove_membership", membership_id: draft.id }));
+      }
+    };
+
+    function checkPreviewRef(ref) {
+      const expected = previewState.member.world_ref;
+      if (!sameWorldRef(expected, ref)) {
+        el("preview-entity").disabled = true;
+        el("preview-run").disabled = true;
+        el("preview-results").hidden = true;
+        throw Error("书架中的世界版本已变化。请刷新书架后重新打开预览。");
+      }
+    }
+
+    async function findSubjects() {
+      const search = el("preview-name").value.trim();
+      const input = { membership_id: previewState.member.membership_id };
+      if (search) input.search = search;
+      const { world_ref, subjects, more } = await api("subjects", input);
+      checkPreviewRef(world_ref);
+      previewState.subjects = subjects;
+      const select = el("preview-entity");
+      const previous = select.value;
+      const subjectOptions = subjects.map(({ entity_id, name }) => [entity_id, name || entity_id]);
+      const chosen = subjects.some(({ entity_id }) => entity_id === previous)
+        ? previous
+        : subjects.length === 1 ? subjects[0].entity_id : "";
+      selectOptions(select, subjectOptions, chosen, "请选择实体");
+      select.disabled = !subjects.length;
+      el("preview-run").disabled = !subjects.length;
+      el("preview-results").hidden = true;
+      notice(more ? "还有匹配的实体，可缩小搜索范围。" : subjects.length ? "" : "未找到符合条件的实体。", el("preview-status"));
+    }
+
+    function openPreview(member) {
+      if (busy) return;
+      previewState = { member, subjects: [] };
+      el("preview-title").textContent = member.title + " · 世界预览";
+      el("preview-ref").replaceChildren(...refItems(member.world_ref));
+      el("preview-name").value = "";
+      el("preview-tick").value = "0";
+      el("preview-phase").value = "0";
+      el("preview-entity").replaceChildren();
+      el("preview-entity").disabled = true;
+      el("preview-run").disabled = true;
+      el("preview-results").hidden = true;
+      notice("", el("preview-status"));
+      preview.showModal();
+      el("preview-name").focus();
+      run(findSubjects);
+    }
+
+    async function loadPreview(input, trail, subject) {
+      const cursor = trail.at(-1);
+      const { world_ref, payload } = await api("query", cursor ? { ...input, cursor } : input);
+      checkPreviewRef(world_ref);
+      previewState.results = { input, trail, subject, next: payload.next_cursor };
+      const entries = payload.entries;
+      const { tick, phase } = input.subject_time.at;
+      const labels = { FACT: "事实", STATE_ASSERTION: "状态" };
+      const result = el("preview-result-title");
+      result.textContent = subject.name + " · 事实与状态";
+      el("preview-context").textContent = "故事刻度 " + tick + " · 阶段 " + phase;
+      el("preview-items").replaceChildren(...entries.map((entry) => {
+        const item = node("li");
+        item.append(node("strong", labels[entry.entry_kind] || entry.entry_kind));
+        if (entry.safe_summary) item.append(node("p", entry.safe_summary));
+        return item;
+      }));
+      el("preview-results").hidden = false;
+      el("preview-pages").hidden = trail.length === 1 && !payload.next_cursor;
+      el("preview-previous").disabled = trail.length === 1;
+      el("preview-next").disabled = !payload.next_cursor;
+      el("preview-page-number").textContent = "第 " + trail.length + " 页";
+      notice(entries.length ? "" : "当前故事时间没有可显示的事实或状态。", el("preview-status"));
+      focusAfter = result;
+    }
+
+    el("close-preview").onclick = () => { if (!busy) preview.close(); };
+    preview.oncancel = (event) => { if (busy) event.preventDefault(); };
+    el("preview-search").onsubmit = (event) => {
+      event.preventDefault();
+      run(findSubjects);
+    };
+    el("preview-query").onsubmit = (event) => {
+      event.preventDefault();
+      run(async () => {
+        const subject = previewState.subjects.find(({ entity_id }) => entity_id === el("preview-entity").value);
+        const tick = el("preview-tick").valueAsNumber;
+        const phase = el("preview-phase").valueAsNumber;
+        if (!subject || !Number.isSafeInteger(tick) || !Number.isInteger(phase) || phase < 0 || phase > 2147483647) {
+          throw Error("请选择实体，填写有效的故事刻度和阶段。");
+        }
+        await loadPreview({
+          membership_id: previewState.member.membership_id,
+          knowledge_cut: { plane: "WORLD" },
+          subject_time: { kind: "POINT", at: { tick, phase } },
+          query: {
+            kind: "TIMELINE", subject_ids: [subject.entity_id], entry_kinds: ["FACT", "STATE_ASSERTION"],
+            time_axis: "RELEVANT", include_inactive: false,
+          },
+          page_size: 20,
+        }, [null], subject);
+      });
+    };
+    el("preview-previous").onclick = () => run(() => {
+      const { input, trail, subject } = previewState.results;
+      return loadPreview(input, trail.slice(0, -1), subject);
+    });
+    el("preview-next").onclick = () => run(() => {
+      const { input, trail, subject, next } = previewState.results;
+      return loadPreview(input, [...trail, next], subject);
+    });
+
+    function settingNotice(text, error = false) {
+      notice(text, el("settings-status"), error);
+    }
+
+    function memberChoices() {
+      return settingsState.members.map(({ membership_id, title, series_id, world_ref }) => [
+        membership_id, [title, seriesPath(series_id), world_ref.branch_id.slice(0, 8)].filter(Boolean).join(" · "),
+      ]);
+    }
+
+    function settingsEditable() {
+      return Boolean(page.universe?.can_edit && settingsState.members.length);
+    }
+
+    function settingTargetHead() {
+      const target = settingsState.members.find(({ membership_id }) => membership_id === settingsState.targetId);
+      if (!target) return null;
+      const key = workKey(target.world_ref);
+      return page.eligible_works.find(({ world_ref }) => workKey(world_ref) === key)?.world_ref || null;
+    }
+
+    function renderSettingDetail() {
+      const { detail, result, targetId, refresh } = settingsState;
+      el("setting-detail").hidden = !detail;
+      if (!detail) return;
+      el("setting-detail-title").textContent = detail.title;
+      el("setting-detail-meta").textContent = [
+        "第 " + detail.version_number + " 版", detail.category, sectionNames[detail.section],
+      ].join(" · ");
+      el("setting-content").textContent = detail.content;
+      el("setting-source-ref").replaceChildren(...refItems(detail.source_world_ref));
+      el("setting-source-link").href = workLink(detail.source_world_ref);
+      el("setting-source-link").hidden = Boolean(desktop);
+      for (const name of ["dossier", "review"]) {
+        el("setting-" + name + "-ref").textContent = JSON.stringify(detail[name + "_ref"], null, 2);
+      }
+      const pin = result.settings.find(({ setting_id }) => setting_id === detail.setting_id)?.pin;
+      const head = settingTargetHead();
+      const current = pin?.setting_version_id === detail.setting_version_id;
+      el("setting-pin-info").hidden = !targetId;
+      el("setting-pin-state").textContent = current
+        ? "目标作品已固定此版本。"
+        : pin
+          ? "目标作品固定了另一个版本，可在版本历史中查看。"
+          : "目标作品还未固定此设定。";
+      el("setting-pin-ref").replaceChildren(...refItems(pin?.target_world_ref));
+      el("setting-head-ref").replaceChildren(...refItems(head));
+      el("pin-setting").disabled = Boolean(refresh || (current && sameWorldRef(pin.target_world_ref, head)));
+      el("new-setting-version").hidden = !settingsEditable();
+      el("new-setting-version").disabled = Boolean(refresh);
+      renderSettingImpactDesk();
+    }
+
+    const impactStatuses = { PENDING: "待核对", ASSIGNED: "已分派", RECHECKED: "已复核",
+      CLOSED: "已关闭", SUPERSEDED: "已有后续版本" };
+
+    function impactScope() {
+      const { universeId, detail, targetId } = settingsState;
+      if (!detail || !targetId) return null;
+      return { universe_id: universeId, setting_id: detail.setting_id, target_membership_id: targetId };
+    }
+
+    function impactContext() {
+      return JSON.stringify([impactScope(), settingsState.detail?.setting_version_id]);
+    }
+
+    function chapterLabel({ volume, chapter, position, title } = {}) {
+      return title ? "卷 " + volume + " · 章 " + chapter + " · 场 " + position + "　" + title : "未编排章场";
+    }
+
+    function citedPassage(evidence) {
+      const item = node("div", "", "setting-proof");
+      item.append(node("p", chapterLabel(evidence.placement), "small quiet"), node("blockquote", evidence.excerpt));
+      return item;
+    }
+
+    function renderSettingImpactDesk() {
+      const state = settingsState.impacts;
+      const result = state?.context === impactContext() ? state.result : null;
+      el("setting-impact-desk").hidden = !impactScope();
+      for (const id of ["setting-impact-summary", "setting-comparison", "setting-usages", "setting-impact-list"]) {
+        el(id).hidden = !result;
+      }
+      if (!result) {
+        for (const id of ["setting-pin-editor", "more-setting-usages", "more-setting-impacts", "setting-passage-editor"]) {
+          el(id).hidden = true;
+        }
+      }
+      if (!result) return;
+      const { adopted, comparison, usages, impacts, can_edit: writable, scene } = result;
+      const current = adopted?.setting_version_id === comparison.setting_version_id;
+      const impact = state.active;
+      const reviewing = writable && impact && !["CLOSED", "SUPERSEDED"].includes(impact.status);
+      el("setting-impact-summary").textContent = current
+        ? (usages.length ? "正在查看本分支的采纳版本和发现的引用。" : "本分支还未登记该设定的正文引用。")
+        : comparison.affected_usage_count
+          ? "采纳此版本将在本分支建立 " + comparison.affected_usage_count + " 条引用核对。"
+          : "本分支暂无需要核对的已登记引用。";
+      el("setting-comparison").replaceChildren(...(current ? [] : [
+        ["已采纳" + (adopted ? " · 第 " + adopted.version_number + " 版" : ""), adopted?.content || "尚未采纳"],
+        ["待采纳 · 第 " + comparison.version_number + " 版", comparison.content],
+      ].map(([label, content]) => {
+        const block = node("div", "", "setting-proof");
+        block.append(node("h4", label, "small quiet"), node("p", content));
+        return block;
+      })));
+      el("setting-pin-editor").hidden = !settingsEditable() || !settingTargetHead();
+      el("setting-usages").replaceChildren(...(usages.length ? [
+        node("h4", "已登记的正文段落"),
+        ...usages.map((row) => {
+          const item = citedPassage(row.evidence);
+          if (!current && row.setting_version_id !== comparison.setting_version_id) {
+            item.append(node("p", "采纳后需要核对", "small quiet"));
+          }
+          return item;
+        }),
+      ] : []));
+      el("more-setting-usages").hidden = !result.next_usage;
+      el("setting-impact-list").replaceChildren(...(impacts.length ? [
+        node("h4", "采纳后的核对记录"),
+        ...impacts.map((row) => {
+          const item = node("article", "", "setting-impact-item");
+          const label = impactStatuses[row.status];
+          const details = node("details");
+          details.append(node("summary", "核对凭据"), citedPassage(row.original));
+          if (row.verification) {
+            details.append(node("p", row.verification.reason, "small quiet"), citedPassage(row.verification.evidence));
+          }
+          item.append(node("h4", label + " · " + chapterLabel(row.original.placement)), details);
+          if (writable && !["CLOSED", "SUPERSEDED"].includes(row.status)) {
+            item.append(button("打开核对", () => run(async () => {
+              await loadSettingImpacts({}, row.original.scene_id, row);
+              el("setting-review-reason").value = "";
+              focusAfter = el("setting-review-label");
+            })));
+          }
+          return item;
+        }),
+      ] : []));
+      el("more-setting-impacts").hidden = !result.next_impact;
+      el("setting-passage-editor").hidden = !writable || (!current && !reviewing);
+      const available = result.scenes.scenes.filter(({ has_prose }) => has_prose);
+      const selected = state.sceneId;
+      const options = available.map((row) => [row.scene_id, chapterLabel(row)]);
+      if (selected && !available.some(({ scene_id }) => scene_id === selected)) {
+        options.unshift([selected, chapterLabel(scene?.draft?.fields?.placement || impact?.original.placement)]);
+      }
+      selectOptions(el("setting-scene"), options, selected || "", "请选择章场");
+      el("setting-scene").disabled = Boolean(reviewing);
+      el("setting-first-scenes").hidden = !state.page.scene_cursor;
+      el("setting-next-scenes").hidden = !result.scenes.next_cursor;
+      el("reload-setting-scene").hidden = !selected;
+      const prose = scene?.draft?.fields?.scene_text || "";
+      el("setting-scene-proof").hidden = !prose;
+      if (el("setting-scene-text").value !== prose) el("setting-scene-text").value = prose;
+      el("record-setting-usage").hidden = !current || !prose || Boolean(reviewing);
+      el("setting-review-editor").hidden = !reviewing;
+      if (!reviewing) return;
+      el("setting-review-label").textContent = impactStatuses[impact.status] + " · " + chapterLabel(impact.original.placement);
+      selectOptions(el("setting-assignee"), result.assignees.map((row) => [
+        row.grant_id, row.role_id + " · " + row.principal_id,
+      ]), impact.assigned_grant_id || "", "请选择编辑或作者代理");
+      el("recheck-setting-impact").disabled = !prose;
+      el("close-setting-impact").disabled = impact.status !== "RECHECKED";
+    }
+
+    async function loadSettingImpacts(pages = {}, sceneId, active) {
+      const scope = impactScope();
+      if (!scope) return;
+      const context = impactContext();
+      let state = settingsState.impacts;
+      if (state?.context !== context) {
+        state = { context, page: {}, sceneId: "" };
+        el("setting-review-reason").value = "";
+      }
+      const page = { ...state.page, ...pages };
+      const selected = sceneId ?? state.sceneId;
+      const result = await api("setting_impacts", { ...scope,
+        setting_version_id: settingsState.detail.setting_version_id,
+        ...(selected ? { scene_id: selected } : {}),
+        ...Object.fromEntries(Object.entries(page).filter(([, cursor]) => cursor)),
+      });
+      active ??= state.active;
+      if (active) state.active = result.impacts.find((row) => row.impact_id === active.impact_id) || active;
+      Object.assign(state, { result, page, sceneId: selected });
+      settingsState.impacts = state;
+      renderSettingImpactDesk();
+    }
+
+    function selectedSettingPassage() {
+      const input = el("setting-scene-text");
+      const raw = settingsState.impacts.result.scene.draft.fields.scene_text;
+      let offset = 0, start = 0, end = 0;
+      const chars = Array.from(raw);
+      for (let i = 0; i < chars.length && offset < input.selectionEnd; i++) {
+        if (offset < input.selectionStart) start++;
+        if (chars[i] === "\r" && chars[i + 1] === "\n") {
+          i++;
+          if (offset < input.selectionStart) start++;
+        }
+        offset += chars[i].length;
+        end = i + 1;
+      }
+      if (start === end || end - start > 2000) throw Error("请在正文中选中 1 至 2000 个字符。");
+      return { start, end, excerpt: chars.slice(start, end).join("") };
+    }
+
+    async function writeSettingImpact(action, args, message) {
+      const state = settingsState.impacts;
+      const request = { ...impactScope(), ...args };
+      const signature = JSON.stringify([action, request]);
+      if (state.pending?.signature !== signature) state.pending = { signature, key: crypto.randomUUID() };
+      const receipt = await api(action, { ...request, idempotency_key: state.pending.key });
+      if (action === "setting_impact_review") state.active = receipt;
+      try {
+        await loadSettingImpacts();
+      } catch {
+        settingNotice("已保存。请刷新以读取最新的引用与核对。");
+        return;
+      }
+      state.pending = null;
+      settingNotice(message);
+    }
+
+    function reviewSettingImpact(change) {
+      const { active } = settingsState.impacts;
+      return writeSettingImpact("setting_impact_review", { impact_id: active.impact_id,
+        expected_epoch: active.epoch, change }, "已更新设定核对。");
+    }
+
+    function renderSettings() {
+      const { targetId, settingId, result, trail, detail, publication, refresh } = settingsState;
+      el("settings-universe").textContent = page.universe?.title || "";
+      selectOptions(el("setting-target"), memberChoices(), targetId, "请选择目标作品编排");
+      el("settings-back").hidden = !settingId;
+      el("new-setting").hidden = !settingsEditable() || Boolean(settingId);
+      el("new-setting").disabled = Boolean(refresh);
+      el("settings-browser").hidden = Boolean(publication);
+      el("publish-setting").hidden = !publication;
+      el("save-setting").disabled = Boolean(refresh) || !settingsEditable();
+      el("refresh-settings").hidden = !refresh;
+      el("settings-list").replaceChildren(...result.settings.map((entry) => {
+        const item = node("li");
+        const pinned = entry.pin?.setting_version_id === entry.setting_version_id;
+        const metadata = [entry.category, "第 " + entry.version_number + " 版", sectionNames[entry.section]];
+        if (pinned) metadata.push("目标作品的固定版本");
+        else if (!settingId && entry.pin) metadata.push("目标作品引用较早版本");
+        const control = button(entry.title, () => run(() => openSettingVersion(entry)));
+        control.append(node("span", metadata.join(" · "), "small quiet"));
+        if (entry.setting_version_id === detail?.setting_version_id) control.setAttribute("aria-current", "true");
+        item.append(control);
+        return item;
+      }));
+      el("settings-empty").hidden = result.settings.length > 0;
+      el("settings-empty").textContent = settingId ? "此页暂无可见版本。" : "这个宇宙暂无可见设定。";
+      el("settings-pages").hidden = trail.length === 1 && !result.next_cursor;
+      el("settings-previous").disabled = trail.length === 1;
+      el("settings-next").disabled = !result.next_cursor;
+      el("settings-page-number").textContent = "第 " + trail.length + " 页";
+      renderSettingDetail();
+    }
+
+    async function loadSettings({ settingId = settingsState.settingId, targetId = settingsState.targetId, trail = [null] } = {}) {
+      const input = { universe_id: settingsState.universeId, page_size: 20 };
+      if (settingId) input.setting_id = settingId;
+      if (targetId) input.target_membership_id = targetId;
+      if (trail.at(-1)) input.cursor = trail.at(-1);
+      settingNotice("正在读取设定…");
+      let result;
+      try {
+        result = await api("settings", input);
+      } catch (error) {
+        if (error.message !== "LIBRARY_VERSION_CONFLICT" || !input.cursor) throw error;
+        trail = [null];
+        delete input.cursor;
+        result = await api("settings", input);
+      }
+      if (settingsState.settingId !== settingId) settingsState.detail = null;
+      Object.assign(settingsState, { result, settingId, targetId, trail, epoch: result.epoch });
+      renderSettings();
+      if (settingsState.detail && targetId) await loadSettingImpacts();
+      settingNotice("");
+    }
+
+    async function openSettingVersion(entry) {
+      const { setting_id, setting_version_id } = entry;
+      settingNotice("正在读取设定版本…");
+      const detail = await api("setting_read", {
+        universe_id: settingsState.universeId, setting_id, setting_version_id,
+      });
+      if (settingsState.settingId !== setting_id) await loadSettings({ settingId: setting_id });
+      settingsState.detail = detail;
+      renderSettings();
+      if (settingsState.targetId) await loadSettingImpacts();
+      settingNotice("");
+      focusAfter = el("setting-detail-title");
+    }
+
+    function openSettings() {
+      if (busy || !page.universe) return;
+      settingsState = {
+        universeId: page.universe.universe_id,
+        epoch: page.universe.epoch,
+        settingId: "",
+        targetId: "",
+        members: page.memberships,
+        result: { settings: [] },
+        trail: [null],
+      };
+      renderSettings();
+      el("settings-empty").hidden = true;
+      settings.showModal();
+      el("settings-title").focus();
+      run(loadSettings);
+    }
+
+    function publicationSnapshot() {
+      return JSON.stringify([...new FormData(el("publish-setting"))]);
+    }
+
+    function mayLeavePublication() {
+      const { publication, refresh } = settingsState;
+      return !publication || refresh?.accepted || publicationSnapshot() === publication.initial
+        || confirm("放弃尚未发布的设定版本？");
+    }
+
+    function closeSettings() {
+      if (!busy && mayLeavePublication()) settings.close();
+    }
+
+    function drawPublicationSource() {
+      const ref = settingsState.members.find(({ membership_id }) => membership_id === el("setting-source").value)?.world_ref;
+      el("publication-source-ref").replaceChildren(...refItems(ref));
+      el("publication-source-link").hidden = !ref || Boolean(desktop);
+      if (ref) el("publication-source-link").href = workLink(ref);
+    }
+
+    function startPublication(entry) {
+      if (busy || !settingsEditable() || settingsState.refresh) return;
+      settingsState.publication = {
+        settingId: entry?.setting_id || crypto.randomUUID(),
+        versionId: crypto.randomUUID(),
+      };
+      settingsState.pending = null;
+      el("publish-setting-title").textContent = entry ? "发布新版本" : "发布新设定";
+      for (const [field, value] of [["name", entry?.title], ["category", entry?.category]]) {
+        el("setting-" + field).value = value || "";
+        el("setting-" + field).readOnly = Boolean(entry);
+      }
+      const sources = memberChoices();
+      const prior = settingsState.members.find(({ world_ref }) => sameWorldRef(world_ref, entry?.source_world_ref));
+      selectOptions(el("setting-source"), sources, prior?.membership_id || (sources.length === 1 ? sources[0][0] : ""),
+        "请选择来源作品编排");
+      el("setting-section").value = entry?.section || "geography";
+      el("setting-dossier").value = "";
+      el("setting-review").value = "";
+      drawPublicationSource();
+      settingsState.publication.initial = publicationSnapshot();
+      renderSettings();
+      settingNotice("");
+      el(entry ? "setting-source" : "setting-name").focus();
+    }
+
+    function artifactFromInput(id, label) {
+      try {
+        const value = JSON.parse(el(id).value);
+        if (Object.keys(value).length === 3 && uuid.test(value.artifact_id)
+            && uuid.test(value.artifact_revision_id) && /^[a-f0-9]{64}$/.test(value.sha256)) return value;
+      } catch {
+        // The same message covers malformed JSON and an incomplete artifact reference.
+      }
+      throw Error(label + "须为完整的 JSON 引用，包含 artifact_id、artifact_revision_id 和 sha256。");
+    }
+
+    async function refreshSettingView() {
+      const { refresh } = settingsState;
+      if (!refresh) return;
+      await loadPage(selection);
+      const updated = new Map(page.memberships.map((item) => [item.membership_id, item]));
+      settingsState.members = settingsState.members.map((item) => updated.get(item.membership_id) || item);
+      const published = refresh.accepted && refresh.change.kind === "publish_setting" ? refresh.change : null;
+      await loadSettings(published ? { settingId: published.setting_id } : undefined);
+      if (published) await openSettingVersion(published);
+      settingsState.refresh = null;
+      settingsState.pending = null;
+      if (published) settingsState.publication = null;
+      renderSettings();
+      if (refresh.accepted) {
+        settingNotice(published ? "已发布设定版本。" : "已固定该版本作为目标作品的编辑引用。");
+      } else {
+        drawPublicationSource();
+        settingNotice("已读取最新版。请核对资料或目标世界版本后重新提交。");
+      }
+      if (settingsState.publication) focusAfter = el("save-setting");
+      else if (settingsState.detail) focusAfter = el("setting-detail-title");
+      else focusAfter = el("settings-title");
+    }
+
+    async function writeSetting(change) {
+      if (!settingsEditable() || settingsState.refresh) return;
+      const request = {
+        universe_id: settingsState.universeId, expected_epoch: settingsState.epoch, change,
+      };
+      const signature = JSON.stringify(request);
+      if (settingsState.pending?.signature !== signature) {
+        settingsState.pending = { signature, key: crypto.randomUUID() };
+      }
+      let receipt;
+      try {
+        receipt = await api("update", { ...request, idempotency_key: settingsState.pending.key });
+      } catch (error) {
+        if (!["LIBRARY_VERSION_CONFLICT", "HEAD_CONFLICT"].includes(error.message)) throw error;
+        settingsState.refresh = { accepted: false, change };
+        renderSettings();
+        settingNotice("书架或目标世界已有新版本。已保留本次选择和输入，请读取最新版。", true);
+        focusAfter = el("refresh-settings");
+        return;
+      }
+      settingsState.refresh = { accepted: true, change };
+      renderSettings();
+      try {
+        await refreshSettingView();
+        if (change.kind === "pin_setting" && receipt.impact_count) {
+          settingNotice("已采纳此版本，并建立 " + receipt.impact_count + " 条核对。");
+        }
+      } catch (error) {
+        settingNotice("操作已保存，读取最新版失败。请重试读取。", true);
+        focusAfter = el("refresh-settings");
+      }
+    }
+
+    el("open-settings").onclick = openSettings;
+    el("close-settings").onclick = closeSettings;
+    settings.oncancel = (event) => { event.preventDefault(); closeSettings(); };
+    el("settings-back").onclick = () => run(async () => {
+      await loadSettings({ settingId: "" });
+      focusAfter = el("settings-title");
+    });
+    el("setting-target").onchange = ({ target }) => run(async () => {
+      try {
+        await loadSettings({ targetId: target.value });
+      } catch (error) {
+        target.value = settingsState.targetId;
+        throw error;
+      }
+    });
+    async function moveSettingsPage(trail) {
+      await loadSettings({ trail });
+      el("settings-list").scrollTop = 0;
+      focusAfter = el("settings-list").querySelector("button") || el("settings-title");
+    }
+    el("settings-previous").onclick = () => run(() => moveSettingsPage(settingsState.trail.slice(0, -1)));
+    el("settings-next").onclick = () => run(() => moveSettingsPage([...settingsState.trail, settingsState.result.next_cursor]));
+    el("new-setting").onclick = () => startPublication();
+    el("new-setting-version").onclick = () => startPublication(settingsState.detail);
+    el("setting-source").onchange = drawPublicationSource;
+    el("cancel-setting-publication").onclick = () => {
+      if (busy || !mayLeavePublication()) return;
+      settingsState.publication = null;
+      renderSettings();
+      el(settingsState.detail ? "setting-detail-title" : "settings-title").focus();
+    };
+    el("publish-setting").onsubmit = (event) => {
+      event.preventDefault();
+      run(() => writeSetting({
+        kind: "publish_setting",
+        setting_id: settingsState.publication.settingId,
+        setting_version_id: settingsState.publication.versionId,
+        source_membership_id: el("setting-source").value,
+        title: validateText(el("setting-name").value, 128, "设定名称"),
+        category: validateText(el("setting-category").value, 48, "分类"),
+        section: el("setting-section").value,
+        dossier_ref: artifactFromInput("setting-dossier", "世界资料引用"),
+        review_ref: artifactFromInput("setting-review", "独立审核引用"),
+      }));
+    };
+    el("pin-setting").onclick = () => run(() => {
+      const { detail, targetId } = settingsState;
+      const head = settingTargetHead();
+      if (!head) throw Error("请选择可访问的目标作品编排。");
+      return writeSetting({
+        kind: "pin_setting",
+        setting_id: detail.setting_id,
+        setting_version_id: detail.setting_version_id,
+        target_membership_id: targetId,
+        target_world_ref: head,
+      });
+    });
+    el("refresh-settings").onclick = () => run(refreshSettingView);
+    el("reload-setting-impacts").onclick = () => run(() => loadSettingImpacts());
+    el("more-setting-usages").onclick = () => run(() => loadSettingImpacts({
+      usage_after: settingsState.impacts.result.next_usage,
+    }));
+    el("more-setting-impacts").onclick = () => run(() => loadSettingImpacts({
+      impact_after: settingsState.impacts.result.next_impact,
+    }));
+    el("setting-first-scenes").onclick = () => run(() => loadSettingImpacts({ scene_cursor: null }));
+    el("setting-next-scenes").onclick = () => run(() => loadSettingImpacts({
+      scene_cursor: settingsState.impacts.result.scenes.next_cursor,
+    }));
+    el("setting-scene").onchange = ({ target }) => run(async () => {
+      try {
+        await loadSettingImpacts({}, target.value);
+      } catch (error) {
+        target.value = settingsState.impacts.sceneId;
+        throw error;
+      }
+    });
+    el("reload-setting-scene").onclick = () => run(() => loadSettingImpacts());
+    el("record-setting-usage").onclick = () => run(() => {
+      const { sceneId, result } = settingsState.impacts;
+      return writeSettingImpact("setting_usage_record", {
+        scene_id: sceneId, revision_ref: result.scene.current_ref,
+        setting_version_id: result.adopted.setting_version_id, passage: selectedSettingPassage(),
+      }, "已登记正文引用。");
+    });
+    el("assign-setting-impact").onclick = () => run(() => {
+      const grant = el("setting-assignee").value;
+      if (!grant) throw Error("请选择编辑或作者代理。");
+      return reviewSettingImpact({ kind: "ASSIGN", grant_id: grant });
+    });
+    el("recheck-setting-impact").onclick = () => run(() => reviewSettingImpact({
+      kind: "RECHECK", revision_ref: settingsState.impacts.result.scene.current_ref,
+      passage: selectedSettingPassage(), decision: el("setting-review-decision").value,
+      reason: validateText(el("setting-review-reason").value, 1024, "复核依据"),
+    }));
+    el("close-setting-impact").onclick = () => run(() => reviewSettingImpact({ kind: "CLOSE" }));
+    if (desktop) {
+      el("connect").hidden = true;
+      void run(connectLibrary);
+    }
+  </script>
+</body>
+</html>

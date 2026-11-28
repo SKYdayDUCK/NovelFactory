@@ -1,0 +1,1308 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>NovelFactory · 小说控制台设计原型</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0d141d;
+        --panel: #121d27;
+        --line: #293743;
+        --fg: #edf5f8;
+        --sub: #b0bfca;
+        --dim: #97aaba;
+        --mint: #90f2d6;
+        --gold: #ffca81;
+        --violet: #bcabff;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--fg);
+        font:
+          15px/1.6 "DM Sans",
+          "Microsoft YaHei",
+          sans-serif;
+      }
+      button,
+      a {
+        font: inherit;
+        color: inherit;
+      }
+      button {
+        cursor: pointer;
+      }
+      button:focus-visible,
+      a:focus-visible,
+      input:focus-visible {
+        outline: 2px solid var(--mint);
+        outline-offset: 3px;
+      }
+      aside {
+        position: fixed;
+        inset: 0 auto 0 0;
+        width: 205px;
+        background: #0a1119;
+        border-right: 1px solid var(--line);
+        padding: 31px 18px;
+        display: flex;
+        flex-direction: column;
+        z-index: 2;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        font:
+          600 21px "DM Sans",
+          Arial;
+        letter-spacing: -1px;
+      }
+      .sig {
+        width: 26px;
+        height: 28px;
+        background: var(--mint);
+        clip-path: polygon(
+          0 14%,
+          24% 0,
+          72% 51%,
+          72% 13%,
+          100% 0,
+          100% 85%,
+          77% 100%,
+          28% 49%,
+          28% 86%,
+          0 100%
+        );
+      }
+      .workspace {
+        border-block: 1px solid var(--line);
+        margin: 34px 0 24px;
+        padding: 16px 7px;
+      }
+      .over,
+      .mono,
+      .index {
+        font-family: "Space Mono", Consolas, monospace;
+      }
+      .over,
+      .index {
+        font-size: 11px;
+        letter-spacing: 1.4px;
+        color: var(--dim);
+      }
+      .workspace b {
+        display: block;
+        margin-top: 5px;
+        font-size: 17px;
+      }
+      .nav {
+        display: grid;
+        gap: 7px;
+      }
+      button {
+        background: #192630;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 7px 13px;
+      }
+      .nav button {
+        text-align: left;
+        background: none;
+        border-color: transparent;
+        color: var(--sub);
+        padding: 12px 13px;
+        display: flex;
+        align-items: center;
+        gap: 13px;
+      }
+      .nav button.active {
+        background: #172d30;
+        border-color: #2e514e;
+        color: var(--mint);
+      }
+      .glyph {
+        font: 21px/1 Consolas;
+        text-align: center;
+        width: 20px;
+      }
+      .foot {
+        margin-top: auto;
+        padding: 12px 6px 0;
+        color: var(--dim);
+        font-size: 12px;
+      }
+      .dot {
+        display: inline-block;
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--mint);
+        margin-right: 8px;
+      }
+      .page {
+        margin-left: 205px;
+      }
+      .bar {
+        height: 65px;
+        border-bottom: 1px solid var(--line);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 34px;
+        color: var(--sub);
+        font-size: 13px;
+      }
+      .bar strong {
+        color: var(--fg);
+        font-weight: 500;
+      }
+      .sep {
+        color: #556977;
+        margin: 0 10px;
+      }
+      .state {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        border-radius: 25px;
+        background: #1b3033;
+        border: 1px solid #31514d;
+        color: var(--mint);
+        padding: 3px 10px;
+        font-size: 12px;
+        white-space: nowrap;
+      }
+      .warn {
+        color: var(--gold);
+        background: #322b23;
+        border-color: #584735;
+      }
+      .vio {
+        color: var(--violet);
+        background: #28263b;
+        border-color: #48405b;
+      }
+      .body {
+        max-width: 1600px;
+        margin: 0 auto;
+        padding: 29px 34px 30px;
+      }
+      .title {
+        display: flex;
+        align-items: end;
+        justify-content: space-between;
+        margin-bottom: 24px;
+        gap: 15px;
+      }
+      .title h1 {
+        font-size: 38px;
+        line-height: 1.15;
+        letter-spacing: -1.4px;
+        margin: 6px 0 8px;
+        font-weight: 650;
+      }
+      .title p,
+      .muted {
+        color: var(--sub);
+      }
+      .title p {
+        margin: 0;
+        font-size: 14px;
+      }
+      .panel {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 11px;
+        overflow: hidden;
+      }
+      .ph {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+        padding: 16px 19px;
+        border-bottom: 1px solid var(--line);
+      }
+      h2 {
+        font-size: 17px;
+        margin: 0;
+        font-weight: 600;
+      }
+      .ph small,
+      .hint {
+        color: var(--dim);
+        font-size: 12px;
+      }
+      .stats {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 13px;
+        margin-bottom: 18px;
+      }
+      .stat {
+        padding: 15px 19px;
+      }
+      .stat b {
+        display: block;
+        font:
+          550 34px/1.25 "Space Mono",
+          Consolas,
+          monospace;
+        letter-spacing: -1px;
+      }
+      .stat span {
+        font-size: 12px;
+        color: var(--sub);
+      }
+      .stat .over {
+        float: right;
+        color: var(--mint);
+        margin-top: 6px;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: minmax(0, 2.25fr) minmax(225px, 1fr);
+        gap: 17px;
+      }
+      .stack {
+        display: grid;
+        align-content: start;
+        gap: 16px;
+      }
+      .in {
+        padding: 19px;
+      }
+      .in h3 {
+        font-size: 21px;
+        margin: 6px 0 8px;
+      }
+      .in p {
+        color: var(--sub);
+        margin: 7px 0 15px;
+        font-size: 14px;
+      }
+      .kv {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 8px;
+        padding: 10px 0;
+        border-bottom: 1px solid var(--line);
+        font-size: 13px;
+      }
+      .kv span,
+      .cellsub {
+        color: var(--dim);
+      }
+      .kv:last-child {
+        border: 0;
+      }
+      .link {
+        color: var(--mint);
+        padding: 0;
+        background: none;
+        border: 0;
+        font-size: 13px;
+      }
+      .primary {
+        background: var(--mint);
+        border-color: var(--mint);
+        color: #092821;
+        font-weight: 650;
+      }
+      .toolbar {
+        display: flex;
+        gap: 9px;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      .toolbar button {
+        font-size: 13px;
+      }
+      .manuscript-import { border-top: 1px solid var(--line); }
+      .manuscript-import summary { color: var(--mint); cursor: pointer; }
+      .manuscript-import form { display: grid; gap: 9px; margin-top: 12px; }
+      .manuscript-import label { display: grid; gap: 4px; }
+      .manuscript-import input, .manuscript-import textarea { width: 100%; min-width: 0; }
+      .manuscript-import progress { width: 100%; accent-color: var(--mint); }
+      .import-start, .import-placement { display: grid; gap: 8px; }
+      .import-start { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .import-placement { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .import-entries { max-height: 42vh; overflow: auto; display: grid; gap: 8px; }
+      .import-entries fieldset { display: grid; gap: 6px; border: 1px solid var(--line); border-radius: 8px; }
+      .selected {
+        color: var(--mint);
+        border-color: #4c8579;
+        background: #17322f;
+      }
+      .stagebar {
+        display: grid;
+        grid-template-columns: repeat(6, 1fr);
+        padding: 20px 18px;
+        gap: 6px;
+      }
+      .stagebar div {
+        border-top: 3px solid #384451;
+        padding-top: 10px;
+        font-size: 13px;
+        color: var(--dim);
+      }
+      .stagebar .done {
+        border-color: var(--mint);
+        color: var(--sub);
+      }
+      .stagebar .now {
+        border-color: var(--gold);
+        color: var(--gold);
+      }
+      .row {
+        display: grid;
+        grid-template-columns: minmax(110px, 1.5fr) minmax(70px, 1fr) minmax(
+            80px,
+            1fr
+          );
+        align-items: center;
+        gap: 12px;
+        padding: 13px 18px;
+        border-bottom: 1px solid var(--line);
+        font-size: 14px;
+      }
+      .row:last-child {
+        border: 0;
+      }
+      .row.hd {
+        font-size: 12px;
+        color: var(--dim);
+        background: #111a24;
+      }
+      .cellsub {
+        font:
+          12px/1.7 Consolas,
+          monospace;
+        display: block;
+      }
+      .mark {
+        display: inline-block;
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--gold);
+        margin-right: 9px;
+      }
+      .actionrow {
+        width: 100%;
+        text-align: left;
+        border-radius: 0;
+        background: none;
+        border: 0;
+        border-bottom: 1px solid var(--line);
+      }
+      .actionrow:hover,
+      .row.focus {
+        background: #1a2c34;
+      }
+      .mini {
+        font-size: 12px;
+        color: var(--dim);
+        margin: 8px 0;
+      }
+      .ev {
+        display: grid;
+        grid-template-columns: 60px 1fr;
+        gap: 9px;
+        padding: 12px 0;
+        border-bottom: 1px solid var(--line);
+        font-size: 13px;
+      }
+      .ev time {
+        color: var(--dim);
+        font: 12px/1.8 Consolas;
+      }
+      .ev:last-child {
+        border: 0;
+      }
+      .sp {
+        margin-top: 16px;
+      }
+      .chart {
+        position: relative;
+        background: radial-gradient(
+          ellipse at 62% 43%,
+          #19313b 0%,
+          #101e2a 44%,
+          #0d1721 85%
+        );
+        overflow: hidden;
+      }
+      .chart canvas {
+        display: block;
+        width: 100%;
+        height: 355px;
+      }
+      .chart.small canvas {
+        height: 155px;
+      }
+      .chart-footer {
+        padding: 10px 14px;
+        font-size: 12px;
+        color: var(--sub);
+        border-top: 1px solid var(--line);
+        display: flex;
+        gap: 15px;
+        flex-wrap: wrap;
+      }
+      .legend {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .legend i {
+        width: 16px;
+        height: 2px;
+      }
+      .scale {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .scale input {
+        accent-color: var(--mint);
+        flex: 1;
+        min-width: 80px;
+      }
+      .section {
+        padding: 0 18px 17px;
+      }
+      .version {
+        padding: 13px 0;
+        border-bottom: 1px solid var(--line);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .version b {
+        font-weight: 500;
+      }
+      .version small {
+        display: block;
+        color: var(--dim);
+        font-size: 12px;
+      }
+      .compare {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+        padding: 16px;
+      }
+      .excerpt {
+        padding: 13px;
+        background: #101923;
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        min-height: 118px;
+      }
+      .excerpt p {
+        font-size: 14px;
+        line-height: 1.9;
+        margin: 6px 0;
+      }
+      .excerpt.ins {
+        border-color: #355849;
+        background: #162b29;
+      }
+      .excerpt.del {
+        border-color: #5b4938;
+        background: #28251f;
+      }
+      .note {
+        padding: 12px 16px;
+        border-left: 3px solid var(--gold);
+        background: #282720;
+        color: #ead6aa;
+        font-size: 13px;
+      }
+      .hide {
+        display: none !important;
+      }
+      .compact {
+        padding: 13px 18px;
+      }
+      .badgeicon {
+        border: 1px solid #49616d;
+        color: var(--mint);
+        font: 12px Consolas;
+        padding: 3px 5px;
+        border-radius: 3px;
+      }
+      .dialog {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        background: #051019bb;
+        z-index: 5;
+      }
+      .dialog > div {
+        max-width: min(490px, 90vw);
+        padding: 25px;
+      }
+      .dialog h2 {
+        margin: 0 0 10px;
+      }
+      .end {
+        display: flex;
+        justify-content: flex-end;
+        gap: 10px;
+      }
+      .fade {
+        animation: appear 0.18s ease-out;
+      }
+      @keyframes appear {
+        from {
+          opacity: 0.4;
+          transform: translateY(4px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        *,
+        *:before,
+        *:after {
+          animation: none !important;
+          transition: none !important;
+          scroll-behavior: auto !important;
+        }
+      }
+      @media (max-width: 1050px) {
+        aside {
+          width: 154px;
+          padding: 24px 11px;
+        }
+        .page {
+          margin-left: 154px;
+        }
+        .body {
+          padding: 23px 18px;
+        }
+        .grid {
+          grid-template-columns: minmax(0, 1.8fr) minmax(205px, 1fr);
+        }
+        .brand {
+          font-size: 17px;
+        }
+        .bar {
+          padding: 0 18px;
+        }
+      }
+      @media (max-width: 790px) {
+        aside {
+          position: static;
+          width: auto;
+          padding: 10px 14px;
+        }
+        .brand,
+        .workspace,
+        .foot {
+          display: none;
+        }
+        .nav {
+          display: flex;
+          justify-content: space-between;
+          gap: 1px;
+        }
+        .nav button {
+          padding: 6px;
+          font-size: 12px;
+          gap: 3px;
+        }
+        .glyph {
+          font-size: 16px;
+        }
+        .page {
+          margin: 0;
+        }
+        .bar {
+          height: 43px;
+        }
+        .grid {
+          grid-template-columns: 1fr;
+        }
+        .stats {
+          grid-template-columns: 1fr 1fr;
+        }
+        .title h1 {
+          font-size: 29px;
+        }
+        .body {
+          padding: 18px 12px;
+        }
+        .row {
+          padding: 11px 10px;
+          gap: 4px;
+        }
+        .chart canvas {
+          height: 285px;
+        }
+        .stagebar {
+          padding: 11px;
+        }
+        .title {
+          align-items: start;
+          flex-wrap: wrap;
+        }
+        .compare {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      .chart .selection-ring {
+        position: absolute;
+        width: 28px;
+        height: 28px;
+        border: 1px solid #d4edff99;
+        border-radius: 50%;
+        pointer-events: none;
+        transform: translate(-50%, -50%);
+        animation: ring-appear 0.32s ease-out forwards;
+      }
+      @keyframes ring-appear {
+        from {
+          opacity: 0.85;
+          transform: translate(-50%, -50%) scale(0.8);
+        }
+        to {
+          opacity: 0;
+          transform: translate(-50%, -50%) scale(1.8);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .selection-ring {
+          display: none;
+        }
+      }
+      .event-link {
+        padding: 5px 8px;
+        background: transparent;
+        color: var(--sub);
+        border: 1px solid transparent;
+        text-align: left;
+      }
+      .event-link[aria-current="true"] {
+        color: var(--mint);
+        background: #1a3030;
+        border-color: #375957;
+      }
+      .stat:last-child {
+        border-color: #705538;
+        background: linear-gradient(120deg, #2a2823, #16212a);
+      }
+      .stat:last-child b,
+      .stat:last-child .over {
+        color: var(--gold);
+      }
+      .chart .mini-caption {
+        color: var(--dim);
+      }
+      .chart.small canvas {
+        height: 176px;
+      }
+      @media (max-width: 520px) {
+        .toolbar.compact {
+          gap: 5px;
+        }
+        .toolbar.compact button {
+          padding: 5px 8px;
+        }
+      }
+      .attention {
+        border-color: #766044;
+        background: #272720;
+      }
+      .attention b,
+      .attention .over {
+        color: var(--gold);
+      }
+      .attention-action {
+        background: var(--gold);
+        color: #302719;
+        border-color: var(--gold);
+        font-weight: 650;
+      }
+    </style>
+    <link rel="stylesheet" href="world.css" />
+    <link rel="stylesheet" href="desk.css" />
+    <link rel="stylesheet" href="panels.css" />
+    <link rel="stylesheet" href="atlas-view.css" />
+  </head>
+  <body>
+    <aside>
+      <button
+        id="navfold"
+        aria-label="展开导航"
+        aria-expanded="false"
+        title="展开或收起侧栏"
+      >
+        ☰
+      </button>
+      <div class="brand"><i class="sig"></i><span>NovelFactory</span></div>
+      <div class="workspace">
+        <span class="over">当前作品</span><b>雾港档案</b
+        ><span class="hint">演示工作区 · 主线</span>
+      </div>
+      <nav class="nav" aria-label="主导航"></nav>
+      <div class="foot">
+        <span class="dot"></span>本地交互原型<br />所有数据均为演示样本
+      </div>
+    </aside>
+    <div class="page">
+      <main class="body" id="view"></main>
+    </div>
+    <div
+      class="dialog hide"
+      id="dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="dt"
+    >
+      <div class="panel" data-surface="command">
+        <header class="desk-grip" data-grip tabindex="0">
+          <strong>命令确认</strong>
+        </header>
+        <div class="command-body">
+          <h2 id="dt"></h2>
+          <p id="db"></p>
+          <div class="end">
+            <button id="back">返回</button
+            ><button class="primary" id="confirm">确认演示</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <script>
+      "use strict";
+      const pages = [
+        ["overview", "◫", "作品总览"],
+        ["world", "⌁", "世界面板"],
+        ["reader", "≔", "纯文本查阅"],
+        ["library", "▧", "设定集与系列"],
+        ["manuscript", "▤", "稿件与审核"],
+        ["queue", "≡", "调度台"],
+      ];
+      const chapters = [
+        ["第 04 章", "交接记录", "v03", "已冻结"],
+        ["第 05 章", "潮汐时刻", "v02", "已接受"],
+        ["第 06 章", "回港之后", "v03", "待复核"],
+      ];
+      const $ = (s) => document.querySelector(s);
+      let page,
+        chapter = 2,
+        queued = false,
+        paused = false,
+        selectedTask = 0,
+        command = "",
+        lastTrigger = null;
+      const history = [];
+      const btn = (label, action, cls = "") =>
+        '<button class="' +
+        cls +
+        '" data-action="' +
+        action +
+        '">' +
+        label +
+        "</button>";
+      const badge = (v, c = "") =>
+        '<span class="state ' + c + '">' + v + "</span>";
+      const panel = (name, items, right = "") =>
+        '<section class="panel"><div class="ph"><h2>' +
+        name +
+        "</h2>" +
+        right +
+        "</div>" +
+        items +
+        "</section>";
+      const pairs = (data) =>
+        data
+          .map(
+            (x) =>
+              '<div class="kv"><span>' +
+              x[0] +
+              "</span><b>" +
+              x[1] +
+              "</b></div>",
+          )
+          .join("");
+      const title = (k, h, d, act = "") =>
+        '<div class="title"><div><div class="over">' +
+        k +
+        "</div><h1>" +
+        h +
+        "</h1><p>" +
+        d +
+        "</p></div>" +
+        act +
+        "</div>";
+      const grid = (a, b) =>
+        '<div class="grid"><div class="stack">' +
+        a +
+        '</div><div class="stack">' +
+        b +
+        "</div></div>";
+      const dates = (rows) =>
+        '<div class="section">' +
+        rows
+          .map(
+            (r) =>
+              '<div class="ev"><time>' +
+              r[0] +
+              "</time><span>" +
+              r[1] +
+              "</span></div>",
+          )
+          .join("") +
+        "</div>";
+      const row = (a, b, c, cl = "") =>
+        '<div class="row ' +
+        cl +
+        '"><span>' +
+        a +
+        "</span><span>" +
+        b +
+        "</span><span>" +
+        c +
+        "</span></div>";
+      const stats = (rows) =>
+        '<div class="stats">' +
+        rows
+          .map(
+            (x) =>
+              '<div class="panel stat' +
+              (x[0] === "待处理阻塞" ? " attention" : "") +
+              '"><span class="over">' +
+              x[2] +
+              "</span><b>" +
+              x[1] +
+              "</b><span>" +
+              x[0] +
+              "</span></div>",
+          )
+          .join("") +
+        "</div>";
+      function chart(small = false) {
+        return (
+          '<div class="chart ' +
+          (small ? "small" : "") +
+          '"><canvas aria-label="世界事件、角色认知与读者披露的三轨时序图"></canvas></div><div class="chart-footer">' +
+          [
+            ["世界事件", "#90f2d6"],
+            ["角色认知", "#bcabff"],
+            ["读者披露", "#83baff"],
+          ]
+            .map(
+              (x) =>
+                '<span class="legend"><i style="background:' +
+                x[1] +
+                '"></i>' +
+                x[0] +
+                "</span>",
+            )
+            .join("") +
+          "</div>"
+        );
+      }
+      function overview() {
+        return (
+          title(
+            "作品管理 / 主线",
+            "作品总览",
+            "第二卷《回港》 · 当前停在第 06 章的版本复核。",
+            btn("查看阻塞项 ↗", "queue", "attention-action"),
+          ) +
+          stats([
+            ["已计划章节", "12", "章节"],
+            ["已接受章节", "05", "正文"],
+            ["已冻结章节", "04", "版本"],
+            ["待处理阻塞", "01", "调度"],
+          ]) +
+          grid(
+            panel(
+              "生产阶段",
+              '<div class="stagebar">' +
+                ["企划", "分章", "写作", "审核", "冻结", "发布"]
+                  .map(
+                    (x, i) =>
+                      '<div class="' +
+                      (i < 3 ? "done" : i === 3 ? "now" : "") +
+                      '">' +
+                      x +
+                      "</div>",
+                  )
+                  .join("") +
+                "</div>",
+            ) +
+              panel(
+                "世界线概览",
+                "<div class=compact>世界版 042 · 角色行动、认知与披露共用同一份记录。</div>",
+                btn("打开世界线 ↗", "world", "link"),
+              ) +
+              panel(
+                "最近章节",
+                chapters
+                  .map((x, i) =>
+                    btn(
+                      "<span>" +
+                        x[0] +
+                        " · " +
+                        x[1] +
+                        '</span><span class="mono">' +
+                        x[2] +
+                        "</span><span>" +
+                        x[3] +
+                        "</span>",
+                      "chapter" + i,
+                      "row actionrow",
+                    ),
+                  )
+                  .join(""),
+              ),
+            panel(
+              "当前阻塞",
+              '<div class="in">' +
+                badge("需处理", "warn") +
+                "<h3>复核依据已更新</h3><p>第 06 章出现新稿。已有复核记录绑定旧版 v02，现行稿为 v03。</p>" +
+                btn("查看版本与证据 →", "manuscript", "link") +
+                "</div>",
+            ) +
+              panel(
+                "最近活动",
+                dates([
+                  ["14:32", "第 06 章 v03 已登记"],
+                  ["14:26", "第 05 章独立审核通过"],
+                  ["14:12", "第 04 章冻结回执已生成"],
+                ]),
+              ),
+          )
+        );
+      }
+      const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+      function manuscript() {
+        let c = chapters[chapter],
+          prior = "v0" + (Number(c[2].slice(1)) - 1);
+        return (
+          title(
+            "正文档案 / 第二卷",
+            "稿件与审核",
+            "沿章节查看当前稿、历史版本与独立审核回执。",
+            badge(c[3], chapter === 2 ? "warn" : ""),
+          ) +
+          grid(
+            panel(
+              "第二卷 · 回港",
+              row("章节", "现行版本", "审核状态", "hd") +
+                chapters
+                  .map((x, i) =>
+                    btn(
+                      "<span>" +
+                        x[0] +
+                        "　" +
+                        x[1] +
+                        '</span><span class="mono">' +
+                        x[2] +
+                        "</span><span>" +
+                        x[3] +
+                        "</span>",
+                      "chapter" + i,
+                      "row actionrow " + (i === chapter ? "focus" : ""),
+                    ),
+                  )
+                  .join(""),
+            ) +
+              panel(
+                "版本历史",
+                '<div class="compact">' +
+                  c[0] +
+                  " · " +
+                  prior +
+                  " → " +
+                  c[2] +
+                  "　" +
+                  btn("打开版本对照 ↗", "version") +
+                  "</div>",
+              ),
+            panel(
+              "选中章节",
+              '<div class="in"><div class="over">第二卷 / ' +
+                c[0] +
+                "</div><h3>" +
+                c[1] +
+                "</h3>" +
+                pairs([
+                  ["现行版本", c[2]],
+                  ["状态", c[3]],
+                  ["独立审读", chapter === 2 ? "待新稿复核" : "已留回执"],
+                  ["审核对应稿", chapter === 2 ? prior : c[2]],
+                ]) +
+                "</div>",
+            ) +
+              panel(
+                "审核记录",
+                dates(
+                  chapter === 2
+                    ? [
+                        ["14:32", "新稿已登记 · v03"],
+                        ["14:21", "上一轮退修 · v02"],
+                      ]
+                    : [
+                        ["14:26", "独立审核通过"],
+                        ["14:12", "现行稿已登记"],
+                      ],
+                ),
+              ),
+          )
+        );
+      }
+      const tasks = [
+        ["复核章节版本", "第 06 章 · v03", "等待新版本复核"],
+        ["整理冻结目录", "第 04 章 · v03", "等待本地执行"],
+        ["登记稿件版本", "第 05 章 · v02", "已有登记回执"],
+      ];
+      function queue() {
+        const state = paused ? "已暂停" : queued ? "已登记意图" : "待复核";
+        const statuses = [state, "已就绪", "已完成"];
+        return (
+          title(
+            "生产控制 / 任务队列",
+            "调度台",
+            "查看依赖和可执行操作。此原型仅在当前页面内模拟命令。",
+            badge("演示执行器"),
+          ) +
+          grid(
+            panel(
+              "任务队列",
+              row("任务 / 关联版本", "状态", "处理方", "hd") +
+                tasks
+                  .map((t, i) =>
+                    btn(
+                      "<span>" +
+                        t[0] +
+                        '<small class="cellsub">' +
+                        t[1] +
+                        "</small></span><span>" +
+                        badge(statuses[i], i === 0 ? "warn" : "") +
+                        "</span><span>" +
+                        ["独立审核", "本地服务", "本地服务"][i] +
+                        "</span>",
+                      "task" + i,
+                      "row actionrow " + (selectedTask === i ? "focus" : ""),
+                    ),
+                  )
+                  .join(""),
+            ) +
+              panel(
+                "命令回执",
+                dates([
+                  ...history,
+                  ["14:32", "新稿已登记，等待复核"],
+                  ["14:26", "第 05 章回执已写入"],
+                ]),
+              ),
+            panel(
+              "任务详情",
+              '<div class="in">' +
+                badge(
+                  statuses[selectedTask],
+                  selectedTask === 0 ? "warn" : "",
+                ) +
+                "<h3>" +
+                tasks[selectedTask][0] +
+                "</h3><p>" +
+                tasks[selectedTask][2] +
+                "。</p>" +
+                pairs([
+                  ["目标", tasks[selectedTask][1]],
+                  ["依赖", selectedTask ? "已满足" : "新版稿件已登记"],
+                  ["执行器", "本地模拟"],
+                  ["计费", "无外部调用"],
+                ]) +
+                "</div>" +
+                (selectedTask === 0
+                  ? '<div class="section toolbar">' +
+                    btn(paused ? "恢复调度" : "暂停调度", "togglePause") +
+                    (!queued && !paused
+                      ? btn("登记复核意图", "request", "primary")
+                      : "") +
+                    "</div>"
+                  : ""),
+            ) +
+              panel(
+                "暂停语义",
+                '<div class="in"><p>暂停后停止领取新任务。在途调用等待回执；结果未知时进入对账。</p></div>',
+              ),
+          )
+        );
+      }
+      function render(fade = true) {
+        const active = document.activeElement?.dataset?.action;
+        const meta = pages.find((x) => x[0] === page);
+
+        document.querySelector("nav").innerHTML = pages
+          .map((x) =>
+            btn(
+              '<span class="glyph" aria-hidden="true">' +
+                x[1] +
+                "</span>" +
+                x[2],
+              x[0],
+              x[0] === page ? "active" : "",
+            ),
+          )
+          .join("");
+        const view = $("#view");
+        view.className = "body";
+        document.body.classList.toggle("in-drawer", page !== "world");
+        const fullSurface = Panels.beforeRender();
+        World.unmount();
+        const panes = {
+          overview,
+          reader: World.reader,
+          library: World.library,
+          manuscript,
+          queue,
+        };
+        view.innerHTML =
+          World.screen() +
+          (page === "world" ? "" : Desk.frame(meta[2],
+            (window.NovelHost && LivePages.screen(page)) || panes[page]()));
+        World.mount(page);
+        if (window.NovelHost) void LivePages.mount(page);
+        Desk.restore();
+        Panels.afterRender(fullSurface);
+        document.querySelectorAll(".nav button").forEach((el, i) => {
+          el.title = pages[i][2];
+          el.setAttribute("aria-label", pages[i][2]);
+        });
+        document
+          .querySelector(".nav .active")
+          ?.setAttribute("aria-current", "page");
+        if (active)
+          document
+            .querySelector('[data-action="' + active + '"]')
+            ?.focus({ preventScroll: true });
+        const drawer = document.querySelector(".work-drawer");
+        if (fade && drawer && !reduceMotion.matches)
+          drawer.animate(
+            [
+              { opacity: 0.55, transform: "translateX(16px)" },
+              { opacity: 1, transform: "translateX(0)" },
+            ],
+            { duration: 175, easing: "ease-out" },
+          );
+      }
+      function go(p) {
+        if (location.hash !== "#" + p) location.hash = p;
+        else route();
+      }
+      function showCommand(a, trigger) {
+        lastTrigger = trigger;
+        const label =
+          a === "request" ? "登记复核意图" : paused ? "恢复调度" : "暂停调度";
+        $("#dt").textContent = label;
+        $("#db").textContent =
+          "目标为第二卷第 06 章 v03。确认后会更新演示队列，并显示一条本地回执。";
+        $("#dialog").dataset.op = a;
+        $("#dialog").classList.remove("hide");
+        $("#back").focus();
+      }
+      function closeDialog() {
+        Panels.dialogClosed();
+        $("#dialog").classList.add("hide");
+        if (lastTrigger?.isConnected) lastTrigger.focus();
+        else document.querySelector('[data-action="togglePause"]')?.focus();
+      }
+      document.addEventListener("click", (e) => {
+        let b = e.target.closest("[data-action]");
+        if (!b) return;
+        let a = b.dataset.action;
+        if (a === "version") {
+          World.compare(chapter);
+          return;
+        }
+        if (pages.some((x) => x[0] === a)) go(a);
+        else if (a.startsWith("chapter")) {
+          chapter = +a.slice(7);
+          go("manuscript");
+        } else if (a.startsWith("task")) {
+          selectedTask = +a.slice(4);
+          render(false);
+        } else if (a === "togglePause" || a === "request") showCommand(a, b);
+      });
+      $("#back").onclick = closeDialog;
+      $("#confirm").onclick = () => {
+        command = $("#dt").textContent;
+        history.unshift(["刚刚", command + " · 演示回执已保存"]);
+        if ($("#dialog").dataset.op === "request") queued = true;
+        else paused = !paused;
+        render(false);
+        closeDialog();
+      };
+      document.addEventListener("keydown", (e) => {
+        if ($("#dialog").classList.contains("hide")) return;
+        if (e.key === "Escape") closeDialog();
+        if (e.key === "Tab") {
+          const buttons = [
+            ...document.querySelectorAll(
+              "#dialog button,#dialog [tabindex='0']",
+            ),
+          ].filter((el) => el.getClientRects().length);
+          const i = buttons.indexOf(document.activeElement);
+          e.preventDefault();
+          buttons[
+            (i + (e.shiftKey ? -1 : 1) + buttons.length) % buttons.length
+          ]?.focus();
+        }
+      });
+      function route() {
+        const wasFull = Panels.beginNavigation();
+        page = pages.some((x) => x[0] === location.hash.slice(1))
+          ? location.hash.slice(1)
+          : "world";
+        render();
+        if (wasFull && page !== "world") Panels.afterRender("work-" + page);
+        scrollTo(0, 0);
+      }
+      addEventListener("hashchange", route);
+      reduceMotion.addEventListener("change", () => render(false));
+    </script>
+    <script src="world-data.js"></script>
+    <script src="world-library.js"></script>
+    <script src="desktop-host.js"></script>
+    <script src="live-atlas.js"></script>
+    <script src="live-library.js"></script>
+    <script src="live-pages.js"></script>
+    <script src="world-canvas.js"></script>
+    <script src="atlas-inspector.js"></script>
+    <script src="panels.js"></script>
+    <script src="desk.js"></script>
+    <script src="world.js"></script>
+    <script>
+      Desk.initialize();
+      route();
+      if (window.NovelHost) {
+        window.addEventListener("nf:ready", ({ detail }) => {
+          LivePages.reset();
+          void World.connect(detail);
+        });
+        void NovelHost.start();
+      }
+    </script>
+  </body>
+</html>

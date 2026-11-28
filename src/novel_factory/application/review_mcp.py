@@ -23,8 +23,14 @@ TOOLS = REQUIRED_TOOLS | {"nf_review_material"}
 BLIND_TOOLS = frozenset({"nf_context_get", "nf_review_material"})
 RECEIPT_KIND = "NATIVE_REVIEW_TOOL_RECEIPT"
 PROVENANCE_KIND = "NATIVE_REVIEW_FINDING_PROVENANCE"
-MAX_CALLS = 16
+DEFAULT_CALL_LIMIT = 16
 MAX_RESULT_BYTES = 1_000_000
+
+
+def _review_call_limit(material_count, material_only):
+    # AgentInput bounds the frozen material list. Context and state each need
+    # their own call, except for material-only review.
+    return max(DEFAULT_CALL_LIMIT, material_count + (1 if material_only else 2))
 
 
 def _provenance_source(kernel, repo, ref, work, kind):
@@ -234,8 +240,6 @@ class ReviewMcpBroker:
             headroom = call["reserved_tokens"] - prompt["model_configuration"]["max_output_tokens"] - len(canonical_bytes(prompt["messages"]))
             scope["result_byte_limit"] = min(MAX_RESULT_BYTES, spec["budget"]["token_budget"], headroom)
             require(scope["result_byte_limit"] > 0, "CAPACITY_LIMIT", "No reserved native input allowance remains for MCP results")
-            require(len({fingerprint(ref) for ref in scope["material_refs"]}) + (1 if scope["review_mcp_material_only"] else 2) <= MAX_CALLS,
-                    "CAPACITY_LIMIT", "Required review materials exceed the native tool-call allowance")
         # Retain the authenticated worker binding after acceptance clears the
         # mutable lease fields. This is controller-owned evidence, not model input.
         with kernel.objects.lock(), kernel.db.uow() as repo:
@@ -261,6 +265,9 @@ class ReviewMcpBroker:
         self.thread_id = self.turn_id = None
         self.allowed_tools = BLIND_TOOLS if scope["review_mcp_material_only"] else TOOLS
         self.required_tools = BLIND_TOOLS if scope["review_mcp_material_only"] else REQUIRED_TOOLS
+        self._call_limit = _review_call_limit(
+            len({fingerprint(ref) for ref in scope["material_refs"]}), scope["review_mcp_material_only"]
+        )
 
     async def __aenter__(self):
         from ..interfaces.mcp_stdio import make_server
@@ -325,7 +332,7 @@ class ReviewMcpBroker:
             previous, result = self._calls[call_id]
             require(previous == identity, "VIEW_DENIED", "Host tool identity was reused with different arguments")
             return result
-        require(len(self._calls) < MAX_CALLS, "CAPACITY_LIMIT", "Native review tool-call limit reached")
+        require(len(self._calls) < self._call_limit, "CAPACITY_LIMIT", "Native review tool-call limit reached")
         # MCP 1.29.0 allocates this integer synchronously at send_request entry.
         # Pin its real protocol id to the existing server audit, including across reconnects.
         request_hash = sha256(str(self._client._request_id).encode()).hexdigest()
@@ -374,7 +381,7 @@ def _require_review_queries(kernel, repo, task, evidence, *, receipt_refs):
     response = kernel.artifact(repo, evidence["response_ref"], task["work_id"], kind="AGENT_RESPONSE")["payload"]
     metadata = json.loads(response["provider_response_json"])
     refs = metadata.get("review_mcp_receipt_refs")
-    require(isinstance(refs, list) and 2 <= len(refs) <= MAX_CALLS
+    require(isinstance(refs, list) and 2 <= len(refs)
             and (receipt_refs is None or receipt_refs == refs), "REVIEW_QUERY_REQUIRED", "Native review requires actual MCP reads")
     call = repo.one("call_attempts", {"attempt_id": evidence["attempt_id"]})
     host = repo.one("host_turns", {"attempt_id": evidence["attempt_id"]})
@@ -395,6 +402,8 @@ def _require_review_queries(kernel, repo, task, evidence, *, receipt_refs):
             "REVIEW_QUERY_REQUIRED", "MCP reads are not bound to the completed native review")
     frozen_input = kernel.artifact(repo, evidence["input_ref"], task["work_id"], kind="AGENT_INPUT")["payload"]
     required_materials = {fingerprint(ref) for ref in frozen_input["material_refs"]}
+    require(len(refs) <= _review_call_limit(len(required_materials), material_only),
+            "REVIEW_QUERY_REQUIRED", "Native review produced more receipts than its frozen call allowance")
     verified, invocations, successes, read_materials = [], set(), set(), set()
     for ref in refs:
         receipt = kernel.artifact(repo, ref, task["work_id"], kind=RECEIPT_KIND)["payload"]

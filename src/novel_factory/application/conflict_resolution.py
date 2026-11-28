@@ -295,19 +295,18 @@ class ConflictResolutionService:
                 "new_generation": gen + 1, "input_world_ref": head, "prior_world_ref": spec["world_ref"]}
 
     def _plan(self, kernel, repo, controller, head, case, task, spec):
-        from novel_factory.application.planning import PlanningService
+        from novel_factory.application.planning import PlanningService, plan_impacts
         from novel_factory.application.rolling_plans import _anchor_name, _selection
-        from novel_factory.domain.planning import affected_nodes
         from novel_factory.domain.temporal import point_key
         binding = _selection(repo, head["work_id"], "PLAN_TASK:" + task["task_id"] + ":" + str(task["generation"]))
         require(binding, "REVIEW_REQUIRED", "No frozen plan binding")
         pinned = kernel.artifact(repo, binding, head["work_id"], kind="PLAN_TASK_BINDING")["payload"]
         prior = kernel.artifact(repo, pinned["plan_ref"], head["work_id"], kind="PLAN_REVISION")["payload"]
         plans = PlanningService(kernel)
-        require(_selection(repo, head["work_id"], plans.selection_key(prior["volume_id"])) == pinned["plan_ref"],
+        require(plans.selected_plan(repo, head, prior["volume_id"]) == pinned["plan_ref"],
                 "PLAN_SELECTION_CONFLICT", "Re-evaluate current selected plan")
         revision = kernel.revision(repo, head)
-        impact = affected_nodes(prior, revision["snapshot"], revision["selection"])
+        impact = plan_impacts(repo, revision, prior)
         affected = set(impact["affected"])
         require(affected.intersection(pinned["node_ids"]) and len(affected) <= self.limits.max_window,
                 "WINDOW_CONFLICT", "Impact exceeds or misses this finite window")

@@ -811,6 +811,16 @@ def retry_rolling(kernel, owner, *, world_ref, run_id, window_index, node_id, id
         return result
 
 
+def continuation_key(kernel, repo, owner, head, cursor, decision_ref, plan_ref):
+    legacy = cursor["run_id"] + ":" + str(cursor["chapter_count"])
+    previous = kernel._prior(repo, owner, head["work_id"], "P6_NEXT_PLANNER", legacy, {})
+    binding = {"work_head": head, "checkpoint": cursor["last_checkpoint"],
+               "story_completion_ref": decision_ref, "plan_ref": plan_ref}
+    if previous and all(previous.get(k) == v for k, v in binding.items()):
+        return legacy
+    return legacy + ":" + fingerprint(binding)
+
+
 def append_generated_volume(kernel, repo, owner, cursor, volume, *, authorization_ref):
     """Called in the reviewed native planner's transaction after it adopts a new volume plan.
 
@@ -854,7 +864,7 @@ def append_generated_volume(kernel, repo, owner, cursor, volume, *, authorizatio
         "Continuation repeats the planned prefix",
     )
     head = kernel.head(repo, work, branch)
-    ref = _selected(repo, work, PlanningService.selection_key(volume["volume_id"]))
+    ref = PlanningService(kernel).selected_plan(repo, head, volume["volume_id"])
     require(ref, "STALE_PLAN", "Continuation requires a selected native plan")
     plan = _payload(kernel, repo, head, ref, "PLAN_REVISION")
     require(plan["input_world_ref"] == head, "STALE_PLAN", "Continuation plan was superseded")
@@ -862,7 +872,8 @@ def append_generated_volume(kernel, repo, owner, cursor, volume, *, authorizatio
     from .story_completion import current_decision
 
     completion = current_decision(kernel, repo, cursor)
-    key = cursor["run_id"] + ":" + str(cursor["chapter_count"])
+    key = continuation_key(kernel, repo, owner, head, cursor, authorization["story_completion_ref"],
+                           authorization["plan_ref"])
     receipt = kernel._prior(repo, owner, work, "STORY_CONTINUATION_ADOPT", key, authorization)
     planner = repo.one("tasks", {"task_id": authorization["plan_task"], "work_id": work, "branch_id": branch})
     reviewer = repo.one("tasks", {"task_id": authorization["review_task"], "work_id": work, "branch_id": branch})
@@ -979,7 +990,7 @@ def replace_planned_window(
             "STALE_PLAN",
             "Replacement must preserve this chapter range and order",
         )
-        chosen_plan = _selected(repo, work, PlanningService.selection_key(old["volume_id"]))
+        chosen_plan = PlanningService(kernel).selected_plan(repo, world_ref, old["volume_id"])
         plan = _payload(kernel, repo, world_ref, chosen_plan, "PLAN_REVISION")
         require(
             plan["input_world_ref"] == world_ref,

@@ -110,7 +110,7 @@ def test_automatically_prepares_bounded_future_candidate(kernel_env, monkeypatch
             ticket = repo.one("task_inputs", {"task_id": result["review_task_id"], "generation": 0})["spec"]
             scope = k.artifact(repo, ticket["input_artifacts"][0], wr["work_id"])["payload"]
             assert scope["maximum_future_nodes"] == 1
-            assert repo.one("selections", {"work_id": wr["work_id"], "selection_kind": "PLAN:" + plan["volume_id"]})["artifact_ref"] == plan_ref
+            assert plans.selected_plan(repo, wr, plan["volume_id"]) == plan_ref
         return
     assert result["outcome"] == "REPLAN_PROPOSED"
     revised = plans.get_plan(user, wr["work_id"], result["plan_ref"])
@@ -118,8 +118,8 @@ def test_automatically_prepares_bounded_future_candidate(kernel_env, monkeypatch
     assert revised["nodes"][2] == plan["nodes"][2]
     assert all(n["status"] == "BLOCKED" for n in revised["nodes"][:2])
     with k.db.uow() as repo:
-        selection = repo.one("selections", {"work_id": wr["work_id"], "selection_kind": "PLAN:" + plan["volume_id"]})
-        assert selection["artifact_ref"] == plan_ref and k.head(repo, args[1], args[2]) == change["world_ref"]
+        assert plans.selected_plan(repo, wr, plan["volume_id"]) == plan_ref
+        assert k.head(repo, args[1], args[2]) == change["world_ref"]
         review = repo.one("task_inputs", {"task_id": result["review_task_id"], "generation": 0})["spec"]
         assert review["budget"]["max_amount"] == "0"
         assert repo.one("tasks", {"task_id": result["review_task_id"]})["state"] == "WAITING_REVIEW"

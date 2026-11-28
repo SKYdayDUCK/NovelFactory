@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from novel_factory.application.authorization import Principal
 from novel_factory.application.kernel import require
-from novel_factory.application.planning import validate_task_plan_binding
+from novel_factory.application.planning import PlanningService, validate_task_plan_binding
 from novel_factory.application.query_policy import check_profile
 from novel_factory.contracts.registry import validate_contract
 from novel_factory.domain.canonical import canonical_bytes, fingerprint
@@ -182,8 +182,7 @@ class ReleaseService:
         plan = _payload(repo, self.kernel, plan_ref, wr["work_id"], "PLAN_REVISION")
         require(plan["volume_id"] == volume_id and repo.ancestor(plan["input_world_ref"], wr),
                 "STALE_PLAN", "Release plan and adopted world do not share an accepted lineage")
-        pointer = repo.one("selections", {"work_id": wr["work_id"], "selection_kind": "PLAN:" + volume_id})
-        require(pointer is not None and pointer["artifact_ref"] == plan_ref,
+        require(PlanningService(self.kernel).selected_plan(repo, wr, volume_id) == plan_ref,
                 "PLAN_SELECTION_CONFLICT", "This volume plan is no longer selected")
         return plan
 
@@ -219,6 +218,8 @@ class ReleaseService:
                 return prior
             self.kernel._register_artifact(repo, ref, wr["work_id"], batch, "WRITING_BATCH", principal.principal_id)
             self.kernel._receipt(repo, principal, wr, "WRITING_BATCH", idempotency_key, request, ref)
+            repo.outbox("release.batch_planned", "artifact", ref["artifact_revision_id"],
+                        {"world_ref": wr, "batch_ref": ref}, "batch-planned:" + ref["artifact_revision_id"])
         return ref
 
     def ready_scenes(self, principal, batch_ref, predecessor_acceptance_refs=()):
@@ -471,7 +472,8 @@ class ReleaseService:
                           "selection_epoch": epoch, "world_effects_applied": 0, "external_delivery": "NOT_REQUESTED"}
                 validate_contract("ReleaseReceipt", result, "release")
                 self.kernel._receipt(repo, principal, wr, "RELEASE_FREEZE", idempotency_key, request, result)
-                repo.outbox("release.frozen", "release", release_id, result, "release:" + release_id)
+                repo.outbox("release.frozen", "release", release_id,
+                            {**result, "world_ref": wr}, "release:" + release_id)
                 from novel_factory.application.volume_settlement import prepare_after_release
                 prepare_after_release(self.kernel, repo, wr, request["volume_id"], release_ref)
                 if fault:

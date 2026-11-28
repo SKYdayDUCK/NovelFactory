@@ -67,8 +67,17 @@ def start(kernel, owner, work, branch):
                 "This volume has unfrozen chapters",
             )
         if cursor["index"] + 1 == cursor["window_count"]:
+            planned_chapters = cursor.get("chapter_count")
+            if planned_chapters is None:
+                windows = cursor["windows"]
+                require(len(windows) == cursor["window_count"], "RELEASE_INCOMPLETE",
+                        "The registered story windows are incomplete")
+                planned_chapters = sum(
+                    len(kernel.artifact(repo, ref, work, kind="ROLLING_WINDOW")["payload"]["chapters"])
+                    for ref in windows
+                )
             require(
-                cursor["frozen_chapters"] == cursor["chapter_count"],
+                cursor["frozen_chapters"] == planned_chapters,
                 "RELEASE_INCOMPLETE",
                 "The registered story plan has unfrozen chapters",
             )
@@ -107,7 +116,7 @@ def start(kernel, owner, work, branch):
         ]
         binding = {
             "world_ref": wr,
-            "plan_ref": _selected(repo, work, PlanningService.selection_key(volume)),
+            "plan_ref": PlanningService(kernel).selected_plan(repo, wr, volume),
             "ordered_draft_refs": [s["draft_ref"] for s in scenes],
             "ordered_acceptance_refs": releases,
             "reconciliation_refs": [a["reconciliation_ref"] for a in accepted],
@@ -219,7 +228,8 @@ def _assign(kernel, repo, gateway, owner, state, cursor):
         ]
         if phase == "STORY_COMPLETION":
             assignment["instructions"] = (
-                "通过MCP读取本次全部原稿、story_sources中的全部已发布前文及批准的剧情来源。逐一核对核心冲突、"
+                "通过MCP读取本次全部原稿与story_sources。逐篇阅读内附前文，或按前卷独立阅读结论及原文清单核对历史；"
+                "只描述实际读取的材料。逐一核对已批准剧情的核心冲突、"
                 "人物选择及原计划结局是否已在实际正文落实。已完整（含成立的开放结局）填COMPLETE，"
                 "unfulfilled_commitments留空。确有尚未落实、必须用后续场景完成的原计划剧情承诺才填CONTINUE："
                 "source_ref/source_path/commitment逐字复制来源，draft_ref及唯一quote精确定位当前正文，"
@@ -250,7 +260,7 @@ def _assign(kernel, repo, gateway, owner, state, cursor):
     if job.get("story_sources_ref"):
         extra.append(job["story_sources_ref"])
     if phase:
-        manifest = _selected(repo, wr["work_id"], "PLAN_MANIFEST:" + state["volume"])
+        manifest = PlanningService(kernel).selected_manifest(repo, wr, state["volume"])
         require(manifest, "STALE_PLAN", "Editors require the current plan manifest")
         cut = {"plane": "PLAN", "plan_manifest_ref": manifest}
         extra.append(manifest)

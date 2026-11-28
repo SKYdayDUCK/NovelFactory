@@ -212,18 +212,23 @@ class LogService:
             scope = dict(work_id=grant["work_id"], role_id=grant["role_id"], actor_id=grant["actor_id"],
                          principal_id=runtime.principal.principal_id)
             bound_task = getattr(runtime.binding, "task_id", None)
+            branch_id = getattr(runtime.binding, "branch_id", None) or getattr(runtime.binding, "anchor_branch_id", None)
             if bound_task:
                 task = repo.one("tasks", {"task_id":bound_task, "grant_id":grant["grant_id"]})
                 if task:
                     scope.update(_task_scope(repo.conn, bound_task, runtime.binding.generation))
-            elif getattr(runtime.binding, "branch_id", None):
-                branch = repo.one("branches", {"work_id":grant["work_id"], "branch_id":runtime.binding.branch_id})
+            elif branch_id:
+                branch = repo.one("branches", {"work_id":grant["work_id"], "branch_id":branch_id})
                 if branch and (grant["branch_ids"] == ["*"] or branch["branch_id"] in grant["branch_ids"]):
                     scope["branch_id"] = branch["branch_id"]
+                if grant["role_id"] in {"author_agent", "human_editor"}:
+                    scope["model"] = getattr(runtime.binding, "agent_label", None)
             invocation = str(uuid4())
             scope.update(tool_name=safe_tool, request_id=sha256(str(request_id).encode()).hexdigest(),
                          trace_id=scope.get("trace_id") or scope.get("task_id") or invocation)
-            record(repo.conn, transport + ".started", event_id=invocation, **scope)
+            admitted = grant["active"] and grant["principal_id"] == runtime.principal.principal_id
+            record(repo.conn, transport + ".started", event_id=invocation,
+                   outcome=None if admitted else "AUTHORIZATION_DENIED", **scope)
             return invocation, scope
 
     @staticmethod
@@ -232,6 +237,42 @@ class LogService:
             record(repo.conn, transport + ".finished", **{**scope, "parent_span_id":invocation},
                    causation_id=invocation, outcome="ERROR" if error else "OK",
                    error_code=error, duration_ms=elapsed_ms, evidence_id=_uuid(evidence_id) if not error else None)
+
+    @staticmethod
+    def author_activity(repo, work_id, branch_id, tools):
+        rows = repo.conn.execute(text("""
+            WITH started AS (
+                SELECT work_id, branch_id, trace_id, span_id, principal_id, model, tool_name, event_time
+                FROM nf_audit_events
+                WHERE work_id = :work AND branch_id = :branch
+                  AND event_type = 'mcp.started'
+                  AND (role_id = 'author_agent' OR (role_id = 'human_editor' AND model IS NOT NULL))
+                  AND outcome IS DISTINCT FROM 'AUTHORIZATION_DENIED'
+                  AND tool_name = ANY(:tools) AND event_time >= now() - interval '15 minutes'
+                ORDER BY event_time DESC, event_id DESC LIMIT 12
+            )
+            SELECT s.principal_id, s.model AS agent_label, s.tool_name, s.event_time AS started_at,
+                   done.event_time AS finished_at, done.error_code,
+                   scene.payload #>> '{fields,placement,title}' AS scene_title,
+                   COALESCE(done.outcome, CASE WHEN s.event_time >= now() - interval '90 seconds'
+                                              THEN 'STARTED' ELSE 'UNCONFIRMED' END) AS state
+            FROM started s
+            LEFT JOIN LATERAL (
+                SELECT event_time, outcome, error_code, evidence_id FROM nf_audit_events
+                WHERE work_id = s.work_id AND branch_id = s.branch_id AND trace_id = s.trace_id
+                  AND parent_span_id = s.span_id AND event_type = 'mcp.finished'
+                ORDER BY event_time DESC LIMIT 1
+            ) done ON true
+            LEFT JOIN nf_artifacts scene ON scene.artifact_revision_id = done.evidence_id AND scene.work_id = s.work_id
+                AND scene.kind = 'AUTHOR_SCENE_DRAFT' AND scene.payload #>> '{world_ref,branch_id}' = s.branch_id::text
+            ORDER BY s.event_time DESC, s.span_id DESC
+        """), {"work": work_id, "branch": branch_id, "tools": tools}).mappings()
+        return [
+            {**row, "principal_id": str(row["principal_id"]),
+             "started_at": row["started_at"].isoformat(),
+             "finished_at": row["finished_at"].isoformat() if row["finished_at"] else None}
+            for row in rows
+        ]
 
     @staticmethod
     def recent_conflicts(kernel, principal, work_id, branch_id, *, limit=30):

@@ -4,18 +4,22 @@ import json
 import os
 import sys
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from fastapi.testclient import TestClient
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from novel_factory.application.agent_gateway import AgentGateway
 from novel_factory.application.runtime_tasks import RuntimeTaskService
+from novel_factory.application.world_drafts import FULL_STORY, WorldDraftService
 from novel_factory.domain.errors import DomainError
 from novel_factory.fixtures import load_fixture, point
 from novel_factory.infrastructure.model_gateway import OpenAICompatibleAdapter
 from novel_factory.infrastructure.private_files import create_private_file
+from novel_factory.interfaces.http import create_app
 
 pytestmark = [pytest.mark.postgres, pytest.mark.integration]
 
@@ -25,7 +29,8 @@ def config(path, env, token, binding):
         json.dump({"binding": binding, "database_url": env["url"], "token": token,
                    "object_root": str(env["store"].root)}, file)
     return StdioServerParameters(command=sys.executable,
-             args=["-m", "novel_factory.interfaces.mcp_stdio", "--binding", str(path)])
+             args=["-m", "novel_factory.interfaces.mcp_stdio", "--binding", str(path)],
+             env={"PYTHONPATH": str(Path(__file__).resolve().parents[2] / "src")})
 
 
 async def exercise(params, callback):
@@ -62,9 +67,16 @@ def test_project_stdio_resume_is_scoped_and_live(kernel_env, tmp_path, record_te
 
     other_branch = kernel.fork(world["principal"], world["world_ref"], "CANDIDATE", "w0-scope")
     other_work = load_fixture(kernel)["world_ref"]
+    client = TestClient(create_app(kernel))
+
+    def http(ref, action, token):
+        endpoint = f"/api/v1/works/{ref['work_id']}/branches/{ref['branch_id']}/production/{action}"
+        return client.post(endpoint, json={}, headers={"Authorization": f"Bearer {token}"})
+
     for label, ref in (("other-branch", other_branch), ("other-work", other_work)):
         other = {key: ref[key] for key in binding}
         asyncio.run(exercise(config(tmp_path / (label + ".json"), kernel_env, scoped["token"], other), unbound))
+        assert http(ref, "resume", scoped["token"]).status_code == 403
 
     async def check(session):
         tools = await discovered_tools(session, "resume_operator", record_testsuite_property)
@@ -73,6 +85,7 @@ def test_project_stdio_resume_is_scoped_and_live(kernel_env, tmp_path, record_te
         assert not status.isError and status.structuredContent["workflow_state"] == "IDLE"
         assert status.structuredContent["counts"] == {"READY": 0, "WAITING": 0, "RUNNING": 0}
         assert status.structuredContent["resume_grant_expires_at"]
+        assert http(binding, "status", scoped["token"]).json() == status.structuredContent
         for _ in range(2):
             resp = await session.call_tool("nf_resume_project", {})
             assert resp.structuredContent["resume_grant_expires_at"]
@@ -80,23 +93,62 @@ def test_project_stdio_resume_is_scoped_and_live(kernel_env, tmp_path, record_te
             assert resp.structuredContent["pending_author_approval_count"] == 0
             assert not resp.isError and resp.structuredContent["counts"] == {"READY": 0, "WAITING": 0, "RUNNING": 0}
             assert resp.structuredContent["awakened"] == 0
+        assert http(binding, "resume", scoped["token"]).json() == resp.structuredContent
         await error(session, "nf_resume_project", {"work_id": str(uuid4())}, "INVALID_ARGUMENT")
         for name in ("nf_task_get", "nf_context_get", "nf_query_batch", "nf_artifact_put"):
             await error(session, name, {}, "VIEW_DENIED")
         kernel.revoke_grant(world["principal"], scoped["principal"].grant_id)
         await error(session, "nf_resume_project", {}, "VIEW_DENIED")
+        assert http(binding, "resume", scoped["token"]).status_code == 401
         assert not (await session.list_tools()).tools
 
     asyncio.run(exercise(config(tmp_path / "operator.json", kernel_env, scoped["token"], binding), check))
     with pytest.raises(DomainError, match="Operation is outside this grant|Resource unavailable"):
         kernel.put_artifact(scoped["principal"], binding["work_id"], "text")
 
-    # An administrator must mint a narrow grant, even for the author-facing MCP process.
+    # Queue controls use the administrator grant. Resumption uses its own narrow grant.
     async def deny_admin(session):
-        assert not (await session.list_tools()).tools
+        names = {item.name for item in (await session.list_tools()).tools}
+        assert "nf_project_queue_intake" in names
+        assert not names & {"nf_project_status", "nf_resume_project"}
         await error(session, "nf_resume_project", {}, "VIEW_DENIED")
 
     asyncio.run(exercise(config(tmp_path / "admin.json", kernel_env, world["token"], binding), deny_admin))
+
+
+def test_library_stdio_discovers_exact_private_scope(kernel_env, tmp_path):
+    kernel = kernel_env["kernel"]
+    fixture = load_fixture(kernel)
+    world = fixture["world_ref"]
+    grant = kernel.issue_grant(
+        fixture["principal"], world["work_id"], role_id="human_editor",
+        capabilities=["READ"], planes=["PLAN", "WORLD"],
+        branch_ids=[world["branch_id"]], max_story_time=FULL_STORY,
+    )
+    principal = grant["principal"]
+    binding = {
+        "mode": "library", "anchor_work_id": world["work_id"], "anchor_branch_id": world["branch_id"],
+        "agent_label": "书库验收代理",
+        "works": [{"work_id": world["work_id"], "branch_id": world["branch_id"],
+                   "principal_id": principal.principal_id, "grant_id": principal.grant_id}],
+    }
+
+    async def check(session):
+        assert {tool.name for tool in (await session.list_tools()).tools} == {
+            "nf_library_list", "nf_library_subjects", "nf_library_query",
+            "nf_library_settings", "nf_library_setting_read", "nf_library_setting_impacts",
+            "nf_library_search", "nf_library_search_read", "nf_library_branch_scene_scopes",
+            "nf_library_branch_scene_compare",
+        }
+        result = await session.call_tool("nf_library_list", {})
+        assert not result.isError and result.structuredContent["universes"] == []
+        await error(session, "nf_library_update", {}, "VIEW_DENIED")
+
+    asyncio.run(exercise(config(tmp_path / "library.json", kernel_env, grant["token"], binding), check))
+    desk = WorldDraftService(kernel, principal, world["work_id"], world["branch_id"])
+    calls = desk.activity()["entries"]
+    assert any(call["agent_label"] == "书库验收代理" and call["tool_name"] == "nf_library_list"
+               and call["state"] == "OK" for call in calls)
 
 
 @pytest.mark.parametrize("fence", ["expiry", "policy"])

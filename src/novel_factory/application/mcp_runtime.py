@@ -7,14 +7,27 @@ from novel_factory.application.dynamic_runtime import (
     refresh,
 )
 from novel_factory.application.kernel import require
+from novel_factory.application.library import LibraryBinding, LibraryService, LibraryWork
 from novel_factory.application.planning import validate_task_plan_binding
 from novel_factory.application.queries import WorldQueryService
 from novel_factory.application.query_policy import check_profile
+from novel_factory.application.tool_catalog import (
+    AUTHOR_DRAFT_OPERATIONS, LIBRARY_OPERATIONS, LIBRARY_WRITE_OPERATIONS, WORKSPACE_BACKUP_OPERATIONS,
+)
+from novel_factory.application.workspace_backup import WorkspaceBackupBinding, WorkspaceBackupDesk
 from novel_factory.domain.canonical import fingerprint
 from novel_factory.domain.temporal import point_key
 from novel_factory.infrastructure.database import tables
 from novel_factory.infrastructure.repository import KernelRepository
 from novel_factory.orchestration.workflow import WorkflowService
+
+
+@dataclass(frozen=True)
+class AuthorDeskBinding:
+    work_id: str
+    branch_id: str
+    agent_label: str | None = None
+    history_works: tuple[LibraryWork, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -45,6 +58,34 @@ class McpRuntime:
 
     def available_tools(self):
         with self.kernel.db.uow(write=False) as repo:
+            if isinstance(self.binding, WorkspaceBackupBinding):
+                self.workspace_backup().authorize(repo)
+                return list(WORKSPACE_BACKUP_OPERATIONS)
+            if isinstance(self.binding, LibraryBinding):
+                self.library().authorize(repo)
+                return [name for name, operation in LIBRARY_OPERATIONS.items()
+                        if operation not in LIBRARY_WRITE_OPERATIONS or self.binding.writable]
+            if isinstance(self.binding, AuthorDeskBinding):
+                grant = self.author_desk().authorize(repo)
+                capabilities = grant["capabilities"]
+                planes = set(grant["planes"])
+                required = {"submit": "ARTIFACT_WRITE", "evidence": "PLAN_READ",
+                            "plan_preview": "PLAN_READ", "plan_submit": "ARTIFACT_WRITE",
+                            "import_stage": "ARTIFACT_WRITE", "import_apply": "ARTIFACT_WRITE",
+                            "import_rebase": "ARTIFACT_WRITE", "import_withdraw": "ARTIFACT_WRITE",
+                            "import_extractions_submit": "ARTIFACT_WRITE", "import_extraction_review": "ARTIFACT_WRITE",
+                            "checkpoint_save": "ARTIFACT_WRITE",
+                            "replace_apply": "ARTIFACT_WRITE", "replace_undo": "ARTIFACT_WRITE",
+                            "structure_apply": "ARTIFACT_WRITE",
+                            "publication_schedule": "ARTIFACT_WRITE", "publication_record": "ARTIFACT_WRITE"}
+                return [name for name, op in AUTHOR_DRAFT_OPERATIONS.items()
+                        if required.get(op, "READ") in capabilities
+                        and (op not in {"world_query", "atlas_versions", "atlas_event"}
+                             or planes & {"WORLD", "BELIEF"})
+                        and (op not in {"world_subjects", "atlas_entity", "atlas_neighbors"} or "WORLD" in planes)
+                        and (op != "atlas_neighbors" or "GRAPH_READ" in capabilities)
+                        and (not (op in {"plan_preview", "plan_submit"} or op.startswith("publication_"))
+                             or ("WORLD" in planes and "PLAN_READ" in capabilities))]
             if isinstance(self.binding, CreativeControllerBinding):
                 from novel_factory.infrastructure.creative_config import CreativeHarnessConfig
 
@@ -66,6 +107,19 @@ class McpRuntime:
                     names.append("nf_harness_instruction_revoke_policy")
                 return names
             if isinstance(self.binding, ProjectBinding):
+                row = repo.one("grants", {"grant_id": self.principal.grant_id})
+                operations = {"ADMIN": ("nf_project_task_cancel", "nf_project_queue_intake", "nf_project_task_priority",
+                                         "nf_project_branch_archive"),
+                              "APPROVE": ("nf_project_plan_adopt",)}
+                names = []
+                for permission, allowed in operations.items():
+                    if row and permission in row["capabilities"]:
+                        self.kernel.authorize(repo, self.principal, self.binding.work_id, permission, self.binding.branch_id)
+                        names.extend(allowed)
+                if row and {"ADMIN", "BRANCH"} <= set(row["capabilities"]):
+                    names.append("nf_project_branch_fork")
+                if names:
+                    return names
                 self._project_auth(repo.conn)
                 return ["nf_project_status", "nf_resume_project"]
             state = self._bound_state(repo)
@@ -80,6 +134,20 @@ class McpRuntime:
             inputs = matching_inputs(repo, state[0], state[3])
             require(assignment_from_inputs(inputs) == ref, "TASK_REBIND_REQUIRED", "Runtime assignment changed")
             return self._task_tools(repo, state, inputs, dynamic_ref=ref, dynamic_live=live)
+
+    def author_desk(self):
+        from .world_drafts import WorldDraftService
+        require(isinstance(self.binding, AuthorDeskBinding), "VIEW_DENIED", "Author desk unavailable")
+        return WorldDraftService(self.kernel, self.principal, self.binding.work_id, self.binding.branch_id,
+                                 history_works=self.binding.history_works)
+
+    def library(self):
+        require(isinstance(self.binding, LibraryBinding), "VIEW_DENIED", "Library binding unavailable")
+        return LibraryService(self.kernel, self.principal, self.binding)
+
+    def workspace_backup(self):
+        require(isinstance(self.binding, WorkspaceBackupBinding), "VIEW_DENIED", "Workspace backup operator required")
+        return WorkspaceBackupDesk(self.kernel, self.principal, self.binding)
 
     def _task_tools(self, repo, state, inputs, *, dynamic_ref=None, dynamic_live=None):
         task, grant, context, identity = state
@@ -304,6 +372,59 @@ class McpRuntime:
 
         return {**operation(self.binding.work_id, self.binding.branch_id, authorize_in_tx=authorize),
                 **expiration}
+
+    def _project_admin(self, conn, task_id=None):
+        require(isinstance(self.binding, ProjectBinding), "VIEW_DENIED", "Project grant required")
+        scope = self.binding
+        repo = KernelRepository(conn, tables)
+        self.kernel.authorize(repo, self.principal, scope.work_id, "ADMIN", scope.branch_id)
+        if task_id is not None:
+            require(repo.one("tasks", {"task_id": task_id, "work_id": scope.work_id, "branch_id": scope.branch_id}),
+                    "VIEW_DENIED", "Task is outside the configured branch")
+
+    def cancel_project_task(self, task_id, generation, idempotency_key, reason):
+        return self.kernel.tasks.cancel(task_id, int(generation), principal_id=self.principal.principal_id,
+            idempotency_key=idempotency_key, reason=reason, authorize_in_tx=lambda conn: self._project_admin(conn, task_id))
+
+    def change_queue_intake(self, paused, expected_version, idempotency_key):
+        scope = self.binding
+        require(isinstance(scope, ProjectBinding), "VIEW_DENIED", "Project grant required")
+        return self.kernel.tasks.set_queue_paused(
+            scope.work_id, scope.branch_id, paused=paused, expected_version=expected_version,
+            principal_id=self.principal.principal_id, idempotency_key=idempotency_key,
+            authorize_in_tx=self._project_admin)
+
+    def change_task_priority(self, task_id, generation, priority, expected_version, idempotency_key):
+        return self.kernel.tasks.set_task_priority(
+            task_id, generation=generation, priority=priority, expected_version=expected_version,
+            principal_id=self.principal.principal_id, idempotency_key=idempotency_key,
+            authorize_in_tx=lambda conn: self._project_admin(conn, task_id))
+
+    def create_project_fork(self, world_ref, title, idempotency_key):
+        b = self.binding
+        require(isinstance(b, ProjectBinding)
+                and (world_ref["work_id"], world_ref["branch_id"]) == (b.work_id, b.branch_id),
+                "VIEW_DENIED", "A fork must start from the configured branch")
+        with self.kernel.db.uow() as repo:
+            self._project_admin(repo.conn)
+            return self.kernel.in_transaction(repo).fork(self.principal, world_ref, "CANDIDATE", idempotency_key,
+                                                          author_title=title.strip())
+
+    def archive_project_branch(self, archived, expected_version, idempotency_key):
+        b = self.binding
+        require(isinstance(b, ProjectBinding), "VIEW_DENIED", "Project grant required")
+        return self.kernel.tasks.set_branch_archived(
+            b.work_id, b.branch_id, archived=archived, expected_version=expected_version,
+            principal_id=self.principal.principal_id, idempotency_key=idempotency_key,
+            authorize_in_tx=self._project_admin)
+
+    def adopt_project_plan(self, world_ref, **args):
+        from .planning import PlanningService
+
+        require(isinstance(self.binding, ProjectBinding)
+                and (world_ref["work_id"], world_ref["branch_id"]) == (self.binding.work_id, self.binding.branch_id),
+                "VIEW_DENIED", "Plan adoption is outside the configured project branch")
+        return PlanningService(self.kernel).adopt_plan(self.principal, world_ref, **args)
 
     def _task(self, repo, capability="READ"):
         task, grant, context, _ = self._bound_state(repo, capability)

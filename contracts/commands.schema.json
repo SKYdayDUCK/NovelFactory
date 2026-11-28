@@ -129,36 +129,32 @@
         "template_id": {
           "const": "SET_RELATION"
         },
-        "args": {
-          "type": "object",
-          "properties": {
-            "subject_id": {
-              "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/UUID"
-            },
-            "predicate": {
-              "type": "string",
-              "minLength": 1
-            },
-            "object_value": {
-              "$ref": "https://novel-factory.example/contracts/2.1/temporal_concurrency.schema.json#/$defs/RelationValue"
-            },
-            "at": {
-              "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/StoryPoint"
-            }
-          },
-          "required": [
-            "subject_id",
-            "predicate",
-            "object_value",
-            "at"
-          ],
-          "additionalProperties": false
-        }
+        "args": {"$ref": "#/$defs/RelationChangeArgs"}
       },
       "required": [
         "template_id",
         "args"
       ],
+      "additionalProperties": false
+    },
+    "EdgeChange": {
+      "type": "object",
+      "properties": {
+        "template_id": {"enum": ["ADD_RELATION", "END_RELATION"]},
+        "args": {"$ref": "#/$defs/RelationChangeArgs"}
+      },
+      "required": ["template_id", "args"],
+      "additionalProperties": false
+    },
+    "RelationChangeArgs": {
+      "type": "object",
+      "properties": {
+        "subject_id": {"$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/UUID"},
+        "predicate": {"type": "string", "minLength": 1},
+        "object_value": {"$ref": "https://novel-factory.example/contracts/2.1/temporal_concurrency.schema.json#/$defs/RelationValue"},
+        "at": {"$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/StoryPoint"}
+      },
+      "required": ["subject_id", "predicate", "object_value", "at"],
       "additionalProperties": false
     },
     "GUARD_LEAVE": {
@@ -278,7 +274,7 @@
                   "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/AcceptedEvent"
                 },
                 {
-                  "$ref": "https://novel-factory.example/contracts/2.1/temporal_concurrency.schema.json#/$defs/AcceptedEventR1"
+                  "$ref": "https://novel-factory.example/contracts/workspace/world_workspace.schema.json#/$defs/AcceptedEventR1"
                 }
               ]
             },
@@ -304,6 +300,30 @@
       ],
       "additionalProperties": false
     },
+    "REGISTER_ENTITY": {
+      "type": "object",
+      "properties": {
+        "template_id": {"const": "REGISTER_ENTITY"},
+        "args": {
+          "type": "object",
+          "properties": {
+            "entity": {
+              "$ref": "https://novel-factory.example/contracts/workspace/world_workspace.schema.json#/$defs/EntityRegistration"
+            },
+            "source_ref": {
+              "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/ArtifactRef"
+            },
+            "at": {
+              "$ref": "https://novel-factory.example/contracts/2.0/core.schema.json#/$defs/StoryPoint"
+            }
+          },
+          "required": ["entity", "source_ref", "at"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["template_id", "args"],
+      "additionalProperties": false
+    },
     "TemplateCommand": {
       "oneOf": [
         {
@@ -317,6 +337,12 @@
         },
         {
           "$ref": "#/$defs/SET_RELATION"
+        },
+        {
+          "$ref": "#/$defs/EdgeChange"
+        },
+        {
+          "$ref": "#/$defs/REGISTER_ENTITY"
         },
         {
           "$ref": "#/$defs/GUARD_LEAVE"
@@ -387,6 +413,12 @@
             "epistemic_mode",
             "evidence_refs",
             "at"
+          ],
+          "allOf": [
+            {
+              "if": {"properties": {"record_kind": {"const": "OBSERVATION"}}},
+              "then": {"properties": {"epistemic_mode": {"enum": ["OBSERVED", "HEARD"]}}}
+            }
           ],
           "additionalProperties": false
         }

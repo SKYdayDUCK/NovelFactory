@@ -36,6 +36,10 @@ def check_profile(grant, plane, operation=None, recipe=None):
             raise DomainError('VIEW_DENIED', 'Operation is outside this role')
         if recipe and recipe not in profile['allowed_recipes']:
             raise DomainError('VIEW_DENIED', 'Recipe is outside this role')
+    check_view_capabilities(grant, plane, operation)
+
+
+def check_view_capabilities(grant, plane, operation):
     if plane == 'PLAN' and 'PLAN_READ' not in grant['capabilities']:
         raise DomainError('VIEW_DENIED', 'Plan reading capability is required')
     if operation == 'NEIGHBORHOOD' and 'GRAPH_READ' not in grant['capabilities']:

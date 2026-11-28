@@ -16,7 +16,7 @@ from sqlalchemy.engine import make_url
 from novel_factory.domain.errors import DomainError
 from novel_factory.infrastructure.database import Database, tables
 from novel_factory.infrastructure.objects import ObjectStore, ObjectStoreError
-from novel_factory.infrastructure.recovery import BackupService, database_snapshot
+from novel_factory.infrastructure.recovery import BackupService, database_snapshot, fence_recovered_tasks
 from novel_factory.orchestration.tasks import TaskService, OutboxService, enqueue_outbox
 from .conftest import start_task, task_spec
 
@@ -128,6 +128,26 @@ def test_pg_dump_restore_checks_data_objects_and_fences_old_workers(rel_env, rel
     finally:
         if restored:
             restored.close()
+        _drop_target(rel_env, name)
+
+
+def test_fence_tasks_in_restored_pre_queue_schema(rel_env, rel_scope, tmp_path):
+    task = start_task(rel_env, rel_scope)
+    backup = BackupService(rel_env["db"].engine, rel_env["store"])
+    backup.create(tmp_path / "backup")
+    name, url = _new_target(rel_env)
+    try:
+        backup.restore(tmp_path / "backup", url, tmp_path / "restored", fence_tasks=False)
+        restored = Database(url)
+        try:
+            with restored.engine.begin() as conn:
+                conn.execute(text("ALTER TABLE nf_tasks DROP COLUMN priority, DROP COLUMN priority_version"))
+            fenced = fence_recovered_tasks(restored.engine, ObjectStore(tmp_path / "restored"))
+            match = next(receipt for receipt in fenced if receipt["task_id"] == task["task_id"])
+            assert match["state"] == "PAUSED" and match["generation"] == task["generation"] + 1
+        finally:
+            restored.close()
+    finally:
         _drop_target(rel_env, name)
 
 

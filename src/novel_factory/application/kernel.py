@@ -14,6 +14,7 @@ import secrets
 from types import SimpleNamespace
 from uuid import uuid4, uuid5, UUID
 
+from novel_factory.application.author_projection import AuthorProjectionCache
 from novel_factory.application.authorization import Principal, ADMIN_CAPABILITIES
 from novel_factory.application.semantic_dependencies import check_task_dependencies, record_change, record_proposal
 from novel_factory.contracts.registry import validate_contract
@@ -35,6 +36,7 @@ class Kernel:
     def __init__(self, db, objects):
         self.db, self.objects = db, objects
         self._last_verified_projection = None
+        self.author_projections = AuthorProjectionCache()
         self.tasks = TaskService(db.engine, tables, object_store=objects)
 
     def in_transaction(self, repo):
@@ -46,7 +48,9 @@ class Kernel:
             engine=SimpleNamespace(begin=connection, connect=connection),
             uow=lambda **kwargs: nullcontext(repo),
         )
-        return Kernel(bound, self.objects)
+        kernel = Kernel(bound, self.objects)
+        kernel.author_projections = self.author_projections
+        return kernel
 
     def authenticate(self, token: str) -> Principal:
         require(isinstance(token,str) and 16 <= len(token) <= 256, "VIEW_DENIED", "Credentials unavailable")
@@ -83,11 +87,21 @@ class Kernel:
         return work, grant
 
     def revision(self, r, wr):
+        return self._read_revision(r, wr)[0]
+
+    def _read_revision(self, r, wr):
+        return self._verify_revision(self._sample_revision(r, wr))
+
+    def _sample_revision(self, r, wr):
         validate_contract("WorldRef", wr)
         read_text = getattr(r, "revision_with_snapshot_text", None)
         row = read_text(wr) if read_text is not None else r.one("revisions", wr)
         require(row, "VIEW_DENIED", "Requested version is unavailable")
-        if read_text is None:
+        return row
+
+    def _verify_revision(self, row):
+        witness, raw_size = None, None
+        if not isinstance(row["snapshot"], str):
             # Repositories exposing the original decoded-JSON port still prove
             # their snapshot hash independently on each access.
             require(fingerprint(row["snapshot"]) == row["state_hash"],
@@ -97,7 +111,10 @@ class Kernel:
             # Every read hashes the actual PostgreSQL serialization. Retaining
             # only its digest gives small and large valid worlds the same
             # bounded witness, with no projection bytes or mutable results shared.
-            witness = (row["state_hash"], sha256(raw.encode("utf-8")).digest())
+            raw_bytes = raw.encode("utf-8")
+            witness = (row["state_hash"], sha256(raw_bytes).digest())
+            raw_size = len(raw_bytes)
+            del raw_bytes
             # Decode a private Python object even on a hit. Only evidence that
             # these exact bytes passed NF-CANON-1 is shared between readers.
             row["snapshot"] = json.loads(raw)
@@ -107,7 +124,7 @@ class Kernel:
                 self._last_verified_projection = witness
         from novel_factory.application.simulation import verify_schedule_revision
         verify_schedule_revision(row)
-        return row
+        return row, witness, raw_size
 
     def head(self, r, work_id, branch_id=None):
         if branch_id is None:
@@ -179,6 +196,17 @@ class Kernel:
         for parent in event["causal_parents"]:
             source_event(parent,base_ref)
         for effect in event["effects"]:
+            if effect["kind"] == "ENTITY_REGISTER":
+                ref = effect["source_ref"]
+                artifact = self.artifact(r, ref, wid)
+                require(artifact["kind"] in {"TEXT", "EVIDENCE", "AUTHOR_SCENE_DRAFT", "NARRATIVE_DRAFT"},
+                        "INVALID_EVIDENCE", "New world identities need an immutable editorial source")
+                if artifact["kind"] in {"AUTHOR_SCENE_DRAFT", "NARRATIVE_DRAFT"}:
+                    source = artifact["payload"]
+                    source_world = source.get("input_world_ref") or source["world_ref"]
+                    require(r.ancestor(source_world, base_ref), "INVALID_EVIDENCE",
+                            "Registration source is outside this branch's history")
+                self.objects.verify(ref["sha256"])
             if (effect["kind"] == "RELATION_TRANSITION" and effect["operation"] == "OPEN"
                     and effect["predicate"] in {"message_content_ref", "attributed_reading_ref"}):
                 from novel_factory.domain.canonical import strict_json_loads
@@ -282,6 +310,16 @@ class Kernel:
         """
         grant = self.authorize(r, principal, work_id, "READ")
         artifact = self.artifact(r, ref, work_id)
+        require(artifact["kind"] not in {
+            "AUTHOR_SCENE_CHECKPOINT", "AUTHOR_IMPORT_MANIFEST", "AUTHOR_IMPORT_CHECKPOINT",
+            "AUTHOR_IMPORT_EXTRACTION", "AUTHOR_PUBLICATION", "AUTHOR_REPLACEMENT_BATCH", "AUTHOR_SCENE_STRUCTURE",
+            "AUTHOR_SCENE_BOOKMARK", "EXTERNAL_BOOK_COMPLETION_ASSIGNMENT", "EXTERNAL_BOOK_COMPLETION_DECISION",
+            "EXTERNAL_BOOK_COMPLETION_REVIEW", "EXTERNAL_BOOK_COMPLETION_STDOUT",
+        }, "VIEW_DENIED", "Read this editorial artifact through its scoped workbench")
+        if artifact["kind"] in {"AUTHOR_SCENE_DRAFT", "AUTHOR_WORLD_DRAFT"}:
+            branch = artifact["payload"].get("world_ref", {}).get("branch_id")
+            require(branch, "VIEW_DENIED", "Draft branch unavailable")
+            self.authorize(r, principal, work_id, "READ", branch)
         if artifact["kind"] == "P6_RETURNED_EDITION_CANDIDATE":
             self.authorize(r, principal, work_id, "ADMIN", artifact["payload"]["world_ref"]["branch_id"])
             return
@@ -407,7 +445,8 @@ class Kernel:
             rel["origin"]={"kind":"RECORD","record_id":setup_ref["artifact_id"],"record_version_id":setup_ref["artifact_revision_id"],"payload_ref":setup_ref}
         snapshot=replay(raw,[])
         rules={"version":"nf-world-rules-1","closed_world":True,"resource_floor":"0","item_destroy_irreversible":True,
-               "templates":["TRANSFER_ITEM","DESTROY_ITEM","RESOURCE_TRANSFER","SET_RELATION","GUARD_LEAVE","PASS_CLEAR_ROUTE"]}
+               "templates":["TRANSFER_ITEM","DESTROY_ITEM","RESOURCE_TRANSFER","SET_RELATION","ADD_RELATION",
+                            "END_RELATION","REGISTER_ENTITY","GUARD_LEAVE","PASS_CLEAR_ROUTE"]}
         policy={"version":"nf-policy-1","routine_templates":"AUTHORIZED_CONTROL_PLANE","guarded_approval":"DEPENDENCY_STABLE","retcon":"REPAIR_STRICT_ONLY"}
         interpretation={"reducer":"nf-reducer-1","projector":"nf-projector-1","calendar":"integer-tick-phase-1","predicates":"nf-predicates-1"}
         refs=[self._blob(x) for x in (rules,policy,interpretation)]
@@ -427,7 +466,8 @@ class Kernel:
             r.add("genesis",{"work_id":wid,"payload":raw,"payload_hash":fingerprint(raw)})
             r.add("branches",{"branch_id":bid,"work_id":wid,"kind":"CANON"})
             r.add("revisions",initial)
-            for key,version in scopes.items():r.add("scopes",{"work_id":wid,"branch_id":bid,"scope_key":key,"version":version})
+            r.add_many("scopes", ({"work_id": wid, "branch_id": bid, "scope_key": key, "version": version}
+                                  for key, version in scopes.items()))
             r.change("branches",{"branch_id":bid},{"head_revision_id":rid})
             r.change("works",{"work_id":wid},{"canon_branch_id":bid})
             r.add("grants",{"grant_id":gid,"principal_id":pid,"work_id":wid,"token_hash":sha256(token.encode()).hexdigest(),"role_id":"control_operator","actor_id":None,
@@ -577,6 +617,8 @@ class Kernel:
             wr=task["world_ref"];base=self.revision(r,wr);work=r.one("works",{"work_id":wr["work_id"]})
             require("APPROVE" in g["capabilities"],"VIEW_DENIED","P1 template execution requires an authorized control-plane decision")
             branch=r.one("branches",{"branch_id":wr["branch_id"]})
+            if template_id == "REGISTER_ENTITY":
+                require("ADMIN" in g["capabilities"], "VIEW_DENIED", "New identities require world administration")
             if template_id=="REPAIR_EVENT":
                 require("REPAIR" in g["capabilities"] and branch["kind"]=="REPAIR","VIEW_DENIED","Historical replacement requires a repair branch")
             genesis=r.one("genesis",{"work_id":wr["work_id"]})["payload"]
@@ -612,7 +654,8 @@ class Kernel:
             event_candidates=[event]
             selected=[event if e["event_version_id"]==prior_version else e for e in selected]
         elif footprint["effects"]:
-            event={"schema_version":"2.1" if any(e["kind"]=="RELATION_TRANSITION" for e in footprint["effects"]) else "2.0","occurrence_id":str(uuid5(UUID(proposal_id),"occurrence")),"event_version_id":str(uuid5(UUID(proposal_id),"event-v1")),
+            version = "2.1" if any(e["kind"] in {"RELATION_TRANSITION", "ENTITY_REGISTER"} for e in footprint["effects"]) else "2.0"
+            event={"schema_version":version,"occurrence_id":str(uuid5(UUID(proposal_id),"occurrence")),"event_version_id":str(uuid5(UUID(proposal_id),"event-v1")),
                    "effect_group_id":str(uuid5(UUID(proposal_id),"effect-group")),"representation_id":str(uuid5(UUID(proposal_id),"representation-v1")),
                    "participants":sorted({key.split(":",1)[1] for key in footprint["reads"] if key.startswith("ENTITY:")}),"causal_parents":[],
                    "ruleset_ref":work["rules_ref"],"adjudication_ref":closure_ref,"effects":footprint["effects"],"engine_version":"nf-reducer-1",
@@ -636,7 +679,8 @@ class Kernel:
                  "adjudication_refs":[closure_ref],"process_advances":advances,"record_operations":[],"trigger_evaluations":[],
                  "dependency_fingerprint":context["dependency_fingerprint"]}
         payload.update(changeset_extras(base, template_id, args, event_candidates))
-        validate_contract("WorldChangeSetR1" if schema_version=="2.1" else "WorldChangeSet",payload,schema_version)
+        contract = ("WorldChangeSetR1", "workspace") if schema_version == "2.1" else ("WorldChangeSet", "2.0")
+        validate_contract(contract[0], payload, contract[1])
         proposal_ref=self._blob(payload)
         event_blobs=[(self._blob(e),e) for e in event_candidates]
         approval_id=new_id() if template_id!="REPAIR_EVENT" else None
@@ -944,14 +988,21 @@ class Kernel:
         if fault:fault("after_commit")
         return receipt
 
-    def fork(self,principal,base_world_ref,kind,idempotency_key):
+    def fork(self,principal,base_world_ref,kind,idempotency_key,*,author_title=None):
         require(kind in {"CANDIDATE","SIMULATION","REPAIR"},"INVALID_ARGUMENT","Unsupported branch kind")
         request={"base_world_ref":base_world_ref,"kind":kind}
+        if author_title is not None:
+            require(kind=="CANDIDATE" and author_title.strip(), "INVALID_ARGUMENT", "An editorial trial needs a title")
+            request["author_title"]=author_title
         with self.db.uow() as r:
             self.authorize(r,principal,base_world_ref["work_id"],"REPAIR" if kind=="REPAIR" else "BRANCH",base_world_ref["branch_id"])
-            r.one("branches",{"branch_id":base_world_ref["branch_id"]},lock="update")
+            parent=r.one("branches",{"branch_id":base_world_ref["branch_id"]},lock="update")
             old=self._prior(r,principal,base_world_ref["work_id"],"FORK",idempotency_key,request)
             if old:return old
+            if author_title is not None:
+                require(parent["head_revision_id"] == base_world_ref["world_revision_id"],
+                        "HEAD_CONFLICT", "Refresh the parent world before starting a manuscript fork")
+                require(not parent["author_archived"], "BRANCH_ARCHIVED", "Open the archived branch before forking")
             base=self.revision(r,base_world_ref);bid,rid=new_id(),new_id()
             inherited_epoch=base["provenance"].get("history_epoch",0)
             r.add("branches",{"branch_id":bid,"work_id":base["work_id"],"kind":kind,"fork_ref":base_world_ref,"history_epoch":inherited_epoch})
@@ -960,13 +1011,21 @@ class Kernel:
             from novel_factory.application.simulation import inherit_schedule_state
             inherit_schedule_state(base, fields)
             r.add("revisions",fields)
-            for key,val in base["scope_versions"].items():r.add("scopes",{"work_id":base["work_id"],"branch_id":bid,"scope_key":key,"version":val})
-            for event in r.many("revision_events",{"world_revision_id":base["world_revision_id"]}):
-                event.update(world_revision_id=rid,branch_id=bid);r.add("revision_events",event)
+            r.add_many("scopes", ({"work_id": base["work_id"], "branch_id": bid, "scope_key": key, "version": version}
+                                  for key, version in base["scope_versions"].items()))
+            inherited_events = r.many("revision_events", {"world_revision_id": base["world_revision_id"]})
+            r.add_many("revision_events", ({**event, "world_revision_id": rid, "branch_id": bid} for event in inherited_events))
+            if kind == "CANDIDATE" and parent["head_revision_id"] == base_world_ref["world_revision_id"]:
+                r.capture_author_branch_base(base["work_id"], base_world_ref["branch_id"], bid, author_title)
             r.change("branches",{"branch_id":bid},{"head_revision_id":rid})
             result=world_ref(fields)
             self._receipt(r,principal,base_world_ref,"FORK",idempotency_key,request,result)
-            r.outbox("branch.created","branch",bid,{"world_ref":result,"base_world_ref":base_world_ref},"fork:"+bid)
+            info={"world_ref":result,"base_world_ref":base_world_ref}
+            if author_title is not None:
+                r.outbox("author.branch_created", "branch", bid,
+                         {"world_ref":base_world_ref,"trial_world_ref":result}, "author-branch:"+bid)
+                info["title"]=author_title
+            r.outbox("branch.created","branch",bid,info,"fork:"+bid)
         return result
 
     def compare(self,principal,left,right):

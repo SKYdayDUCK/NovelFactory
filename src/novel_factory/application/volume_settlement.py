@@ -110,7 +110,7 @@ def finish(kernel, repo, owner, task, spec, allowance, scenes):
         "This volume already has a terminal candidate",
     )
     grant = kernel.authorize(repo, owner, work, "ADMIN", branch)
-    selected = _ref(repo, work, PlanningService.selection_key(volume))
+    selected = PlanningService(kernel).selected_plan(repo, wr, volume)
     plan = kernel.artifact(repo, selected, work, kind="PLAN_REVISION")["payload"]
     series = allowance["volume_end"]["series_id"]
     body = {

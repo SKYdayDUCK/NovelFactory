@@ -3,11 +3,10 @@
 from uuid import uuid4
 
 from novel_factory.application.kernel import require
-from novel_factory.application.planning import PlanningService
+from novel_factory.application.planning import PlanningService, plan_impacts
 from novel_factory.contracts.registry import validate_contract
 from novel_factory.domain.canonical import fingerprint
 from novel_factory.domain.errors import DomainError
-from novel_factory.domain.planning import affected_nodes
 from novel_factory.domain.scheduling import closure_at, state_from_revision
 from novel_factory.domain.temporal import point_key
 
@@ -92,11 +91,9 @@ def _start_next(kernel, repo, gateway, owner, task, spec, allowance):
         "MODEL_CONFIG_CHANGED",
         "The authorized model route changed",
     )
-    selected = repo.one(
-        "selections",
-        {"work_id": work, "selection_kind": PlanningService.selection_key(allowance["volume_id"])},
-    )
-    plan = kernel.artifact(repo, selected["artifact_ref"], work, kind="PLAN_REVISION")["payload"]
+    selected = PlanningService(kernel).selected_plan(repo, wr, allowance["volume_id"])
+    require(selected is not None, "STALE_PLAN", "No selected plan remains")
+    plan = kernel.artifact(repo, selected, work, kind="PLAN_REVISION")["payload"]
     require(repo.ancestor(plan["input_world_ref"], wr), "STALE_PLAN", "Plan is on another history")
     slot, *rest = allowance["following_scenes"]
     node_id = slot["node_id"]
@@ -117,7 +114,7 @@ def _start_next(kernel, repo, gateway, owner, task, spec, allowance):
         "Scene must lie after its review",
     )
     revision = kernel.revision(repo, wr)
-    impact = affected_nodes(plan, revision["snapshot"], revision["selection"])
+    impact = plan_impacts(repo, revision, plan)
     require(node_id not in impact["affected"], "STALE_PLAN", "Scene preconditions require review")
     hard = {}
     for edge in plan["dependencies"]:
@@ -195,7 +192,7 @@ def _start_next(kernel, repo, gateway, owner, task, spec, allowance):
     return {
         "status": "STARTED",
         **slot,
-        "plan_ref": selected["artifact_ref"],
+        "plan_ref": selected,
         "world_ref": wr,
         "remaining_slots": len(rest),
         **result,

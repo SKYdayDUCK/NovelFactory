@@ -45,9 +45,15 @@ define("genesis", uid("work_id", primary_key=True), js("payload", nullable=False
        ForeignKeyConstraint(["work_id"], ["nf_works.work_id"]))
 define("branches", uid("branch_id", primary_key=True), uid("work_id", nullable=False), Column("kind", Text, nullable=False),
        uid("head_revision_id"), js("fork_ref"), Column("history_epoch", BigInteger, nullable=False, server_default="0"),
+       Column("queue_paused", Boolean, nullable=False, server_default="false"),
+       Column("queue_version", BigInteger, nullable=False, server_default="0"),
+       Column("author_archived", Boolean, nullable=False, server_default="false"),
        Column("repair_ready", Boolean, nullable=False, server_default="false"), ts(),
        ForeignKeyConstraint(["work_id"], ["nf_works.work_id"]), UniqueConstraint("work_id", "branch_id"),
-       CheckConstraint("kind IN ('CANON','CANDIDATE','SIMULATION','REPAIR')", name="branch_kind"))
+       CheckConstraint("kind IN ('CANON','CANDIDATE','SIMULATION','REPAIR')", name="branch_kind"),
+       CheckConstraint("NOT author_archived OR queue_paused", name="archive_intake"))
+define("author_branch_bases", uid("branch_id", primary_key=True), js("scene_refs", nullable=False), Column("title", Text),
+       ForeignKeyConstraint(["branch_id"], ["nf_branches.branch_id"]))
 define("revisions", uid("world_revision_id", primary_key=True), uid("work_id", nullable=False), uid("branch_id", nullable=False),
        Column("branch_seq", BigInteger, nullable=False), uid("parent_revision_id"),
        js("selection", nullable=False), js("frontiers", nullable=False), js("scope_versions", nullable=False),
@@ -129,6 +135,20 @@ define("dependencies", uid("dependency_id", primary_key=True), uid("work_id", nu
 Index("ix_dependencies_scope", tables["dependencies"].c.work_id, tables["dependencies"].c.branch_id, tables["dependencies"].c.scope_key)
 define("selections", uid("work_id", primary_key=True), Column("selection_kind", Text, primary_key=True), js("artifact_ref", nullable=False),
        Column("epoch", BigInteger, nullable=False), ForeignKeyConstraint(["work_id"], ["nf_works.work_id"]))
+author_scene_drafts = define(
+    "author_scene_drafts",
+    uid("work_id", primary_key=True), uid("branch_id", primary_key=True), uid("scene_id", primary_key=True),
+    Column("volume", Integer, nullable=False), Column("chapter", Integer, nullable=False),
+    Column("position", Integer, nullable=False), Column("title", Text, nullable=False),
+    js("artifact_ref", nullable=False), Column("epoch", BigInteger, nullable=False),
+    ForeignKeyConstraint(["work_id", "branch_id"], ["nf_branches.work_id", "nf_branches.branch_id"]),
+)
+Index(
+    "ix_author_scene_drafts_order",
+    author_scene_drafts.c.work_id, author_scene_drafts.c.branch_id,
+    author_scene_drafts.c.volume, author_scene_drafts.c.chapter,
+    author_scene_drafts.c.position, author_scene_drafts.c.scene_id,
+)
 define("index_watermarks", uid("branch_id", primary_key=True), Column("index_name", Text, primary_key=True),
        uid("world_revision_id", nullable=False), Column("branch_seq", BigInteger, nullable=False), Column("generation", BigInteger, nullable=False),
        ForeignKeyConstraint(["branch_id"], ["nf_branches.branch_id"]))
@@ -147,7 +167,8 @@ tables.update(define_simulation_tables(metadata))
 IMMUTABLE_TABLES = ("genesis", "revisions", "events", "revision_events", "commits", "artifacts", "contexts",
                     "proposals", "certificates", "receipts", "invalidations", "promotions",
                     "task_inputs", "task_executions", "task_results", "task_commands",
-                    "simulation_interactions", "simulation_intents", "simulation_outcomes")
+                    "simulation_interactions", "simulation_intents", "simulation_outcomes",
+                    "library_setting_versions")
 
 def mutation_gate(conn: Connection):
     conn.execute(text("SELECT pg_advisory_xact_lock_shared(:key)"), {"key": MAINTENANCE_LOCK})
@@ -162,8 +183,10 @@ define("host_turns", uid("attempt_id", primary_key=True), Column("thread_id", Te
 
 
 from novel_factory.infrastructure.delegation_tables import define_delegation_tables
+from novel_factory.infrastructure.library_tables import define_library_tables
 
 tables.update(define_delegation_tables(metadata))
+tables.update(define_library_tables(metadata))
 
 
 class Database:

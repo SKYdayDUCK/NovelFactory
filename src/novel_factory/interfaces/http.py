@@ -14,14 +14,15 @@ import logging
 import os
 import time
 from typing import Callable
-from uuid import uuid4
+from uuid import UUID, uuid4
+from importlib.resources import files
 
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
-from starlette.responses import JSONResponse
+from starlette.responses import HTMLResponse, JSONResponse, Response
 from sqlalchemy.exc import SQLAlchemyError, TimeoutError as PoolTimeout
 
 from novel_factory.contracts.registry import plain, validate_contract
@@ -29,6 +30,7 @@ from novel_factory.domain.errors import DomainError
 from .admission import AdmissionController, ConnectionBudget, TokenBucketLimiter
 
 log = logging.getLogger("novel_factory.http")
+MANUSCRIPT_REQUEST_BYTES = 3 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -109,6 +111,11 @@ class RequestBoundaryMiddleware:
                 origin = headers.get(b"origin")
                 if origin is not None and origin.decode("latin-1") not in self.settings.allowed_origins:
                     raise DomainError("ORIGIN_DENIED", "Origin is not permitted")
+                path = scope["path"]
+                limit = self.settings.max_body_bytes
+                if (scope["method"] == "POST" and path.startswith("/api/v1/works/")
+                        and path.removesuffix("/").endswith(("/world-draft/import_preview", "/world-draft/import_stage"))):
+                    limit = max(limit, MANUSCRIPT_REQUEST_BYTES)
                 declared = headers.get(b"content-length")
                 if declared:
                     try:
@@ -117,7 +124,7 @@ class RequestBoundaryMiddleware:
                         raise DomainError("INVALID_ARGUMENT", "Invalid request length") from None
                     if length < 0:
                         raise DomainError("INVALID_ARGUMENT", "Invalid request length")
-                    if length > self.settings.max_body_bytes:
+                    if length > limit:
                         raise DomainError("PAYLOAD_TOO_LARGE", "Request body exceeds configured limit")
                 chunks, size, count = [], 0, 0
                 # An absolute deadline also defeats trickle uploads: every
@@ -138,7 +145,7 @@ class RequestBoundaryMiddleware:
                         raise DomainError("INVALID_ARGUMENT", "Too many request body fragments")
                     chunk = message.get("body", b"")
                     size += len(chunk)
-                    if size > self.settings.max_body_bytes:
+                    if size > limit:
                         raise DomainError("PAYLOAD_TOO_LARGE", "Request body exceeds configured limit")
                     chunks.append(chunk)
                     if not message.get("more_body", False):
@@ -200,7 +207,8 @@ async def _finish_short_call(function, *args):
 
 
 def create_app(kernel, *, query_service=None, settings: HttpSettings | None = None,
-               connection_budget: ConnectionBudget | None = None, model_adapters=None) -> FastAPI:
+               connection_budget: ConnectionBudget | None = None, model_adapters=None,
+               library_bindings=None, workspace_backup_binding=None) -> FastAPI:
     settings = settings or HttpSettings()
     if (settings.max_body_bytes < 1024 or settings.max_inflight_requests < 1
             or settings.body_read_timeout_seconds <= 0 or settings.max_body_chunks < 1):
@@ -287,6 +295,123 @@ def create_app(kernel, *, query_service=None, settings: HttpSettings | None = No
     @app.get("/health")
     async def health():
         return {"status": "alive", "release": "P0/P1"}
+
+    @app.get("/author/world-draft", response_class=HTMLResponse)
+    async def world_draft_page():
+        return files("novel_factory.interfaces").joinpath("world_draft.html").read_text(encoding="utf-8")
+
+    @app.get("/author/library", response_class=HTMLResponse)
+    async def library_page():
+        return files("novel_factory.interfaces").joinpath("library.html").read_text(encoding="utf-8")
+
+    @app.post("/api/v1/library/{action}")
+    async def library_call(request: Request, action: str):
+        from novel_factory.application.library import LibraryService
+        from novel_factory.application.tool_catalog import _VALIDATORS, LIBRARY_OPERATIONS, LIBRARY_WRITE_OPERATIONS
+
+        tool = "nf_library_" + action
+        if tool not in LIBRARY_OPERATIONS:
+            raise DomainError("NOT_FOUND", "Unknown library operation")
+        args = await _json_body(request)
+
+        def operation(principal):
+            binding = (library_bindings or {}).get(principal)
+            if binding is None:
+                raise DomainError("VIEW_DENIED", "Library binding unavailable")
+            if not _VALIDATORS[tool].is_valid(args):
+                raise DomainError("INVALID_ARGUMENT", "Invalid library input")
+            service = LibraryService(kernel, principal, binding)
+            return getattr(service, LIBRARY_OPERATIONS[tool])(**args)
+
+        return await execute(request, "write" if action in LIBRARY_WRITE_OPERATIONS else "query", operation)
+
+    @app.post("/api/v1/workspace-backup/{action}")
+    async def workspace_backup_call(request: Request, action: str):
+        from novel_factory.application.tool_catalog import _VALIDATORS, WORKSPACE_BACKUP_OPERATIONS
+        from novel_factory.application.workspace_backup import WorkspaceBackupDesk
+
+        tool = "nf_workspace_backup_" + action
+        if tool not in WORKSPACE_BACKUP_OPERATIONS:
+            raise DomainError("NOT_FOUND", "Unknown workspace backup operation")
+        args = await _json_body(request)
+
+        def operation(principal):
+            if workspace_backup_binding is None or principal != workspace_backup_binding.principal:
+                raise DomainError("VIEW_DENIED", "Workspace backup operator required")
+            if not _VALIDATORS[tool].is_valid(args):
+                raise DomainError("INVALID_ARGUMENT", "Invalid workspace backup input")
+            service = WorkspaceBackupDesk(kernel, principal, workspace_backup_binding)
+            return getattr(service, WORKSPACE_BACKUP_OPERATIONS[tool])(**args)
+
+        return await execute(request, "write" if action in {"start", "resume"} else "query", operation)
+
+    @app.get("/author/assets/{name}")
+    async def author_asset(name: str):
+        media_type = {
+            "world_visual.js": "text/javascript",
+            "world_visual.css": "text/css",
+            "author_shell.js": "text/javascript",
+            "author_shell.css": "text/css",
+        }.get(name)
+        if media_type is None:
+            raise DomainError("NOT_FOUND", "Unknown author asset")
+        content = files("novel_factory.interfaces").joinpath(name).read_bytes()
+        return Response(content, media_type=media_type, headers={"X-Content-Type-Options": "nosniff"})
+
+    async def author_draft(request, work_id, branch_id, draft_kind, action):
+        from novel_factory.application.tool_catalog import _VALIDATORS, AUTHOR_DRAFT_OPERATIONS
+        from novel_factory.application.world_drafts import WorldDraftService
+        tool = f"nf_{draft_kind}_draft_{action}"
+        if tool not in AUTHOR_DRAFT_OPERATIONS:
+            raise DomainError("NOT_FOUND", "Unknown draft operation")
+        args = await _json_body(request)
+
+        def operation(principal):
+            if not _VALIDATORS[tool].is_valid(args):
+                raise DomainError("INVALID_ARGUMENT", "Invalid world draft input")
+            binding = (library_bindings or {}).get(principal)
+            scope = (str(work_id), str(branch_id))
+            historical = binding.works if binding and (binding.anchor_work_id, binding.anchor_branch_id) == scope else ()
+            desk = WorldDraftService(kernel, principal, *scope, history_works=historical)
+            return getattr(desk, AUTHOR_DRAFT_OPERATIONS[tool])(**args)
+
+        mutating = {"submit", "plan_submit", "import_stage", "import_apply", "import_rebase", "import_withdraw",
+                    "import_extractions_submit", "import_extraction_review", "checkpoint_save",
+                    "publication_schedule", "publication_record", "replace_apply", "replace_undo", "structure_apply",
+                    "bookmark_save", "bookmark_remove"}
+        return await execute(request, "write" if action in mutating else "query", operation)
+
+    @app.post("/api/v1/works/{work_id}/branches/{branch_id}/world-draft/{action}")
+    async def world_draft(request: Request, work_id: UUID, branch_id: UUID, action: str):
+        return await author_draft(request, work_id, branch_id, "world", action)
+
+    @app.post("/api/v1/works/{work_id}/branches/{branch_id}/scene-draft/{action}")
+    async def scene_draft(request: Request, work_id: UUID, branch_id: UUID, action: str):
+        return await author_draft(request, work_id, branch_id, "scene", action)
+
+    @app.post("/api/v1/works/{work_id}/branches/{branch_id}/production/{action}")
+    async def production_control(request: Request, work_id: UUID, branch_id: UUID, action: str):
+        from novel_factory.application.mcp_runtime import McpRuntime, ProjectBinding
+
+        commands = {"task_cancel": "cancel_project_task", "plan_adopt": "adopt_project_plan",
+                    "queue_intake": "change_queue_intake", "task_priority": "change_task_priority",
+                    "branch_fork": "create_project_fork", "branch_archive": "archive_project_branch"}
+        if action not in {"status", "resume", *commands}:
+            raise DomainError("NOT_FOUND", "Unknown production operation")
+        args = await _json_body(request)
+        binding = ProjectBinding(str(work_id), str(branch_id))
+        if action in commands:
+            from novel_factory.application.tool_catalog import _VALIDATORS
+
+            if not _VALIDATORS["nf_project_" + action].is_valid(args):
+                raise DomainError("INVALID_ARGUMENT", "Invalid production command")
+            return await execute(request, "write" if action in {"plan_adopt", "branch_fork"} else "task",
+                                 lambda principal: getattr(McpRuntime(kernel, principal, binding), commands[action])(**args))
+        if args != {}:
+            raise DomainError("INVALID_ARGUMENT", "Production control uses the configured branch scope")
+        resume = action == "resume"
+        return await execute(request, "write" if resume else "query",
+                             lambda principal: McpRuntime(kernel, principal, binding).project(resume=resume))
 
     @app.post("/api/v1/queries/timeline")
     async def query(request: Request):
@@ -492,5 +617,16 @@ def from_environment() -> FastAPI:
         body_read_timeout_seconds=float(os.environ.get("NF_BODY_READ_TIMEOUT_SECONDS", "5.0")),
         max_body_chunks=int(os.environ.get("NF_MAX_BODY_CHUNKS", "1024")),
     )
+    library_bindings = None
+    if library_config := os.environ.get("NF_LIBRARY_BINDINGS_FILE"):
+        from .bindings import read_library_bindings
+
+        library_bindings = read_library_bindings(library_config)
+    backup_binding = None
+    if backup_config := os.environ.get("NF_WORKSPACE_BACKUP_BINDING_FILE"):
+        from .bindings import read_workspace_backup_binding
+
+        backup_binding = read_workspace_backup_binding(backup_config)
     return create_app(Kernel(database, ObjectStore(os.environ.get("NF_OBJECT_ROOT", "var/objects"))),
-                      settings=settings, connection_budget=budget)
+                      settings=settings, connection_budget=budget, library_bindings=library_bindings,
+                      workspace_backup_binding=backup_binding)

@@ -106,8 +106,7 @@ def state(scene):
             "head": scene["kernel"].head(repo, wr["work_id"], wr["branch_id"]),
             "events": [r["occurrence_id"] for r in repo.many("events", {"work_id": wr["work_id"]})],
             "branches": len(repo.many("branches", {"work_id": wr["work_id"]})),
-            "plan": repo.one("selections", {"work_id": wr["work_id"],
-                "selection_kind": PlanningService.selection_key(scene["plan"]["volume_id"])})["artifact_ref"],
+            "plan": PlanningService(scene["kernel"]).selected_plan(repo, wr, scene["plan"]["volume_id"]),
         }
 
 

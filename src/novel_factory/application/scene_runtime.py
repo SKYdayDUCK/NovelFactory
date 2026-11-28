@@ -177,13 +177,9 @@ def register_scene(
         receipt_key = fingerprint(
             {"scene": idempotency_key, "principal": controller.principal_id, "work": wid}
         )
-        plan = repo.one(
-            "selections",
-            {"work_id": wid, "selection_kind": PlanningService.selection_key(volume_id)},
-        )
-        manifest = repo.one(
-            "selections", {"work_id": wid, "selection_kind": "PLAN_MANIFEST:" + volume_id}
-        )
+        plans = PlanningService(bound)
+        plan = plans.selected_plan(repo, world_ref, volume_id)
+        manifest = plans.selected_manifest(repo, world_ref, volume_id)
         require(
             plan and manifest,
             "PLAN_SELECTION_CONFLICT",
@@ -345,7 +341,7 @@ def register_scene(
         wait(joint, list(actor_tasks.values()))
         director_id = None
         if local_replanning:
-            plan_cut = {"plane": "PLAN", "plan_manifest_ref": manifest["artifact_ref"]}
+            plan_cut = {"plane": "PLAN", "plan_manifest_ref": manifest}
             director = prepare(
                 "volume_director",
                 "volume_review",
@@ -353,7 +349,7 @@ def register_scene(
                 plan_cut,
                 targets,
                 predicates=visible["predicates"],
-                refs=[plan_cut["plan_manifest_ref"], plan["artifact_ref"], anchor_ref],
+                refs=[plan_cut["plan_manifest_ref"], plan, anchor_ref],
                 at=after(story_time),
                 skill="volume-director-review",
                 state="BLOCKED",
@@ -364,7 +360,7 @@ def register_scene(
                 editorial={
                     "operation": "request_change",
                     "volume_id": volume_id,
-                    "prior_plan_ref": plan["artifact_ref"],
+                    "prior_plan_ref": plan,
                     "reference_timeline_ref": anchor_ref,
                 },
                 continue_editorial=True,
@@ -372,7 +368,7 @@ def register_scene(
             wait(director, [control["task_id"]])
             if following_scenes is not None or volume_end is not None:
                 from novel_factory.application.scene_continuation import authorize_slots
-                authorize_slots(bound, repo, controller, director.task["task_id"], request, plan["artifact_ref"])
+                authorize_slots(bound, repo, controller, director.task["task_id"], request, plan)
             director_id = director.task["task_id"]
         result = {
             "interaction_id": interaction_id,

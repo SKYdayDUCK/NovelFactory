@@ -438,9 +438,7 @@ def advance_opening(kernel, gateway, controller, work, branch):
             "Opening decisions need a fresh writing cut",
         )
         old = opening["registration"]
-        plan_ref = _selected(
-            repo, work, PlanningService.selection_key(old["volumes"][0]["volume_id"])
-        )
+        plan_ref = PlanningService(kernel).selected_plan(repo, wr, old["volumes"][0]["volume_id"])
         plan = kernel.artifact(repo, plan_ref, work, kind="PLAN_REVISION")["payload"]
         design = kernel.artifact(repo, opening["source"], work, kind="INITIAL_STORY_DESIGN")[
             "payload"

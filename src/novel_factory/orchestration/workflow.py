@@ -110,20 +110,26 @@ class WorkflowService:
         return check
 
     def _counts(self, conn, work_id, branch_id):
+        scope = {"work": work_id, "branch": branch_id}
+        queue = conn.execute(text("""
+            SELECT queue_paused AS paused, queue_version AS version,
+                   author_archived AS archived, kind AS branch_kind
+            FROM nf_branches WHERE work_id=:work AND branch_id=:branch
+        """), scope).mappings().one()
         counts = {"READY": 0, "WAITING": 0, "RUNNING": 0}
         for state, count in conn.execute(text("""
             SELECT CASE WHEN t.state='READY' AND d.retry_not_before > statement_timestamp()
                         THEN 'BLOCKED' ELSE t.state END, count(*)
             FROM nf_tasks t LEFT JOIN nf_quota_retry_deadlines d USING(task_id,generation)
             WHERE t.work_id=:work AND t.branch_id=:branch GROUP BY 1
-        """), {"work": work_id, "branch": branch_id}):
+        """), scope):
             counts["WAITING" if state == "BLOCKED" else state] = count
         blockers = {state: counts[state] for state in ("WAITING", "WAITING_REVIEW", "PAUSED", "FAILED", "STALE")
                     if counts.get(state)}
         if counts["RUNNING"]:
             state = "RUNNING"
         elif counts["READY"]:
-            state = "READY"
+            state = "INTAKE_PAUSED" if queue["paused"] else "READY"
         elif counts.get("RESULT_STORED") or counts.get("VALIDATING"):
             state = "PROCESSING_RESULTS"
         elif counts.get("WAITING_REVIEW") or counts.get("PAUSED"):
@@ -148,7 +154,7 @@ class WorkflowService:
                       AND o.payload->>'status'='WAITING_REVIEW')
             """), {"work": work_id, "branch": branch_id})
         return {"counts": counts, "ready_count": counts["READY"], "workflow_state": state,
-                "blockers": blockers, "pending_review_count": reviews,
+                "blockers": blockers, "pending_review_count": reviews, "queue": dict(queue),
                 "pending_author_approval_count": authors}
 
     def status(self, work_id, branch_id, *, authorize_in_tx):

@@ -1,0 +1,892 @@
+/* The scene owns the viewport. Every control surface floats above that scene. */
+:root {
+  --rail: 64px;
+  --side-width: 222px;
+  --atlas-height: 100dvh;
+  --glass-bg: rgba(16, 30, 42, 0.93);
+  --edge: #43606e;
+  --paper: #dfded4;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #091420;
+}
+body {
+  overscroll-behavior: none;
+}
+body aside,
+body.fold aside {
+  position: fixed;
+  inset: 0 auto 0 0;
+  z-index: 65;
+  width: var(--side-width);
+  height: 100dvh;
+  padding: 15px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  overflow: visible;
+  border-right: 1px solid #71929a66;
+  background: linear-gradient(125deg, #1c3943d9, #102331c4 55%, #152733d4);
+  backdrop-filter: blur(14px);
+  box-shadow: 7px 0 24px #020a141a;
+  transition: width 0.16s ease;
+}
+body.fold aside {
+  width: var(--rail);
+}
+body aside .brand,
+body.fold aside .brand {
+  margin: 10px 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  font-size: 18px;
+  gap: 8px;
+  white-space: nowrap;
+}
+body.fold aside .brand {
+  justify-content: center;
+}
+body.fold aside .brand span,
+body.fold aside .workspace,
+body.fold aside .workspace b {
+  display: none;
+}
+body aside .workspace {
+  display: block;
+  visibility: visible;
+  margin: 6px 0 20px;
+  padding: 13px 7px;
+  height: auto;
+}
+body aside .nav,
+body.fold aside .nav {
+  display: grid;
+  gap: 7px;
+  margin: 8px 0;
+  width: 100%;
+}
+body aside .nav button,
+body.fold aside .nav button {
+  justify-content: flex-start;
+  width: 100%;
+  text-align: left;
+  overflow: hidden;
+  white-space: nowrap;
+  align-items: center;
+  border-radius: 8px;
+  padding: 10px 8px;
+  gap: 12px;
+  min-height: 40px;
+}
+body.fold aside .nav button {
+  justify-content: center;
+  font-size: 0;
+  gap: 0;
+}
+body aside .glyph {
+  min-width: 20px;
+  font-size: 20px;
+}
+body aside #navfold {
+  align-self: flex-start;
+  background: transparent;
+  color: #c1d6dc;
+  border: 1px solid #6c8e964f;
+  padding: 6px 9px;
+}
+body.fold aside #navfold {
+  align-self: center;
+}
+body aside .foot,
+body.fold aside .foot {
+  visibility: visible;
+  margin-top: auto;
+  display: block;
+  height: auto;
+  padding: 4px 0;
+}
+.rail-tools.bar-end {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.fold .rail-tools.bar-end {
+  flex-direction: column;
+}
+.rail-tools button {
+  color: #bbced8;
+}
+body.fold #wmenu {
+  left: calc(var(--rail) + 8px);
+}
+#wmenu {
+  background: #142834;
+  z-index: 70;
+}
+#wmenu .window-list {
+  overflow: auto;
+}
+#wmenu .window-list button {
+  color: #d0e0e3;
+  padding: 9px 12px;
+}
+#rail-edge {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: -3px;
+  width: 8px;
+  cursor: ew-resize;
+  touch-action: none;
+}
+body .page,
+body.fold .page {
+  position: absolute;
+  inset: 0 0 0 var(--rail);
+  margin: 0;
+  overflow: hidden;
+}
+body #view.body {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+}
+.atlas-shell,
+.atlas-shell *,
+.desk-grip,
+.work-drawer {
+  box-sizing: border-box;
+}
+#view > .atlas-shell {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse at 32% 48%,
+    #173545 0%,
+    #102433 39%,
+    #0b1826 70%,
+    #08121c 100%
+  );
+  overflow: hidden;
+}
+.atlas-figure {
+  position: relative;
+  min-height: 0;
+  background: radial-gradient(ellipse at 63% 49%, #1834485c, transparent 62%);
+  overflow: hidden;
+}
+.atlas-figure canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: pinch-zoom;
+}
+.canvas-corner {
+  position: absolute;
+  left: clamp(20px, 3vw, 54px);
+  top: clamp(20px, 3.5vh, 45px);
+  pointer-events: none;
+  user-select: none;
+  color: #e4f3f1;
+  text-shadow: 0 1px 10px #07121e;
+  display: grid;
+  gap: 5px;
+}
+.canvas-corner span {
+  font:
+    11px Consolas,
+    monospace;
+  letter-spacing: 3px;
+  color: #8cdaca;
+}
+.canvas-corner b {
+  font-size: clamp(23px, 3.7vw, 55px);
+  line-height: 1.15;
+  font-weight: 590;
+  letter-spacing: -2px;
+}
+.canvas-corner small {
+  font-size: 12px;
+  color: #abc2cb;
+}
+.glass,
+.atlas-float {
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--glass-bg);
+  color: #dfefef;
+  box-shadow: 0 12px 40px #020b154f;
+}
+.desk-grip,
+.atlas-float header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 5px 12px;
+  background: #233b4585;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  line-height: 1.4;
+  border-bottom: 1px solid #42606d80;
+  border-radius: 11px 11px 0 0;
+}
+.desk-grip:active {
+  cursor: grabbing;
+}
+.grip-sign {
+  color: #8cb0b8;
+  font-weight: 400;
+}
+.desk-grip strong {
+  font-size: 13px;
+  white-space: nowrap;
+  margin-right: auto;
+}
+.desk-grip small,
+.desk-grip output {
+  font:
+    11px Consolas,
+    "Microsoft YaHei",
+    sans-serif;
+  color: #a1bfcb;
+  letter-spacing: 0.4px;
+}
+.desk-grip button {
+  padding: 3px 7px;
+  background: #213643;
+  border: 1px solid #3f5964;
+  color: #dce9e7;
+  font-size: 13px;
+}
+.lens,
+.work-drawer,
+#record-drawer,
+.desk-settings {
+  position: fixed;
+  z-index: 9;
+}
+.lens {
+  top: 20px;
+  right: 20px;
+  width: min(375px, calc(100vw - var(--rail) - 32px));
+}
+.lens-body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: center;
+  padding: 8px 12px;
+}
+.lens .atlas-tabs {
+  gap: 4px;
+}
+.lens .atlas-tabs button {
+  padding: 5px 8px;
+}
+.lens .atlas-tools {
+  gap: 5px;
+}
+.lens .atlas-tools button {
+  padding: 3px 6px;
+}
+.lens .atlas-tools select,
+.lens .atlas-tools label {
+  font-size: 12px;
+}
+.lens .atlas-tools select {
+  padding: 4px 6px;
+}
+.lens #graph-filter-body {
+  width: 100%;
+  border-top: 1px solid #35505c;
+  padding-top: 4px;
+}
+.lens .atlas-filters {
+  gap: 4px;
+  margin: 3px 0;
+}
+.lens .atlas-filters button {
+  font-size: 11px;
+  padding: 3px 6px;
+}
+#record-drawer {
+  left: calc(var(--rail) + 24px);
+  bottom: 17px;
+  width: min(495px, calc(100vw - var(--rail) - 39px));
+}
+#record-drawer .desk-grip {
+  border-radius: 11px;
+}
+#record-drawer.extended .desk-grip {
+  border-bottom: 1px solid #36505a;
+}
+#record-body {
+  max-height: 31vh;
+  overflow: auto;
+  padding: 0 12px 12px;
+}
+#record-drawer .atlas-log {
+  gap: 6px;
+}
+#record-drawer .atlas-log button {
+  min-height: 48px;
+  padding: 4px 7px;
+}
+.atlas-footer {
+  margin: 8px 0;
+}
+#record-toggle {
+  touch-action: none;
+}
+.work-drawer {
+  top: 12px;
+  right: 12px;
+  bottom: 12px;
+  width: min(850px, 64vw);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  z-index: 18;
+  background: rgba(13, 26, 38, 0.98);
+}
+.work-scroll {
+  padding: clamp(14px, 2.2vw, 30px);
+  padding-bottom: 76px;
+  scroll-padding-bottom: 64px;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  flex: 1;
+}
+@media (min-width: 821px) {
+  .in-drawer #record-drawer:not(.detached, .sized, .desk-full) {
+    width: min(495px, calc(100vw - min(850px, 64vw) - var(--rail) - 36px));
+  }
+}
+.lens .desk-grip small,
+.atlas-float[data-window="ai"].ai-small header strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.work-scroll .grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+.work-scroll h1 {
+  font-size: clamp(26px, 2.6vw, 41px);
+}
+.work-scroll .grid,
+.work-scroll .stats,
+.work-scroll .atlas-shelf {
+  min-width: 0;
+}
+.work-scroll .reader-grid {
+  grid-template-columns: minmax(110px, 28%) minmax(0, 1fr);
+}
+.work-scroll .reader-paper {
+  padding: 20px 23px;
+  background: var(--paper);
+  line-height: 1.7;
+}
+.work-scroll .reader-head label {
+  display: inline-block;
+  margin: 4px 0;
+}
+.work-scroll .reader-head label[hidden] {
+  display: none;
+}
+.work-scroll .atlas-intro {
+  margin-bottom: 16px;
+}
+.work-scroll .atlas-metrics {
+  display: none;
+}
+.desk-settings {
+  width: min(330px, calc(100vw - var(--rail) - 20px));
+  left: calc(var(--rail) + 18px);
+  bottom: 76px;
+  z-index: 40;
+}
+.desk-settings-body {
+  padding: 5px 17px 17px;
+}
+.desk-settings-body label {
+  display: block;
+  margin: 8px 0;
+}
+.desk-settings-body p {
+  color: #aac3cf;
+  font-size: 13px;
+}
+.desk-settings-body input {
+  accent-color: #82e5cd;
+}
+[data-live-page] :is(textarea, input:not([type="checkbox"])),
+#live-connect input,
+#record-body input {
+  color: #e1eeef;
+  background: #0e1c28;
+  border: 1px solid #3b5563;
+  border-radius: 5px;
+  padding: 7px 9px;
+  font: inherit;
+  max-width: 100%;
+}
+[data-live-plan],
+#live-connect input {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+}
+#live-connect label {
+  display: block;
+  margin-bottom: 8px;
+}
+.desk-settings[hidden],
+#record-body[hidden],
+#graph-filter-body[hidden] {
+  display: none;
+}
+.atlas-float {
+  z-index: 31;
+}
+.atlas-float[data-window="ai"] {
+  z-index: 500 !important;
+}
+.atlas-float[data-window="catalog"] {
+  width: min(80vw, calc(100vw - var(--rail) - 40px), 1360px);
+  height: min(83dvh, calc(100dvh - 54px), 904px);
+}
+.atlas-float[data-window="catalog"]:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+}
+.atlas-float[data-window="catalog"] article {
+  min-height: 0;
+  max-height: none;
+  flex: 1;
+  padding: 0;
+  display: flex;
+}
+.atlas-float[data-window="catalog"] iframe {
+  width: 100%;
+  flex: 1;
+  border: 0;
+}
+.dialog {
+  z-index: 95;
+}
+.dialog .panel.detached {
+  position: fixed;
+}
+.dialog h2[data-grip] {
+  cursor: grab;
+  touch-action: none;
+}
+.in-drawer .lens:not(.detached) {
+  right: auto;
+  left: calc(var(--rail) + 18px);
+  top: 139px;
+  width: min(290px, 26vw);
+}
+.bench {
+  grid-row: 2;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.bench[hidden] {
+  display: none;
+}
+.bench-inner {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: clamp(12px, 2vw, 28px);
+}
+.bench-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(170px, 1fr);
+  gap: 22px;
+}
+.bench h2 {
+  margin: 4px 0 12px;
+  font-size: clamp(24px, 2.4vw, 38px);
+}
+.bench p {
+  line-height: 1.8;
+  color: #b7cbd3;
+}
+.bench blockquote {
+  font:
+    21px/1.85 Georgia,
+    "SimSun",
+    serif;
+  color: #d9ede7;
+  border-left: 2px solid #74cdb4;
+  padding-left: 14px;
+  margin: 12px 0;
+}
+.bench .atlas-tabs {
+  margin: 0 0 12px;
+}
+.bench .atlas-tabs button {
+  padding: 4px 9px;
+}
+.bench small {
+  color: #98b7c4;
+  font:
+    12px Consolas,
+    "Microsoft YaHei",
+    sans-serif;
+}
+.bench .atlas-log {
+  margin-top: 16px;
+}
+.work-drawer.detached {
+  height: min(72dvh, 640px);
+  max-height: calc(100dvh - 8px);
+}
+.compact-time #record-drawer:not(.detached) {
+  bottom: auto;
+  top: calc(var(--atlas-height) - 42px);
+  left: auto;
+  right: 12px;
+  width: min(330px, 45vw);
+}
+.compact-time #record-drawer.extended {
+  z-index: 32;
+}
+.compact-time #record-drawer:not(.extended):not(.detached) {
+  top: auto;
+  bottom: calc(100dvh - var(--atlas-height) + 4px);
+}
+@media (max-width: 820px) {
+  .work-drawer {
+    width: min(650px, calc(100vw - var(--rail) - 22px));
+  }
+  .in-drawer .lens:not(.detached) {
+    visibility: hidden;
+  }
+  .canvas-corner b {
+    font-size: 30px;
+  }
+  .lens {
+    width: 264px;
+    top: 12px;
+    right: 10px;
+  }
+  .bench-grid {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+}
+@media (max-width: 699px) {
+  :root {
+    --rail: 48px;
+  }
+  body aside,
+  body.fold aside {
+    padding: 9px 5px;
+  }
+  body aside .brand {
+    font-size: 16px;
+  }
+  body aside .workspace {
+    font-size: 12px;
+  }
+  .canvas-corner {
+    top: 14px;
+    left: 12px;
+  }
+  .canvas-corner span {
+    font-size: 9px;
+  }
+  .canvas-corner b {
+    font-size: 21px;
+    letter-spacing: -1px;
+  }
+  .canvas-corner small {
+    display: none;
+  }
+  .lens {
+    top: 67px;
+    left: calc(var(--rail) + 8px);
+    right: auto;
+    width: calc(100vw - var(--rail) - 16px);
+  }
+  .lens .desk-grip {
+    min-height: 25px;
+  }
+  .lens-body {
+    padding: 4px 7px;
+  }
+  .desk-grip {
+    gap: 5px;
+    padding: 5px 7px;
+  }
+  .work-drawer {
+    top: 6px;
+    bottom: 6px;
+    right: 5px;
+    width: calc(100vw - var(--rail) - 10px);
+  }
+  .work-scroll .reader-grid {
+    grid-template-columns: 1fr;
+  }
+  .work-scroll .reader-toc {
+    max-height: 110px;
+  }
+  .work-scroll .atlas-shelf {
+    grid-template-columns: 1fr;
+  }
+  .work-scroll .reader-paper {
+    padding: 13px;
+  }
+  .compact-time .lens .desk-grip {
+    display: none;
+  }
+  .compact-time .lens {
+    top: 41px;
+  }
+  .canvas-corner span {
+    letter-spacing: 1px;
+  }
+  #record-drawer {
+    left: calc(var(--rail) + 6px);
+    bottom: 48px;
+    width: calc(100vw - var(--rail) - 12px);
+  }
+  .in-drawer #record-drawer {
+    visibility: hidden;
+  }
+  .bench h2 {
+    font-size: 24px;
+  }
+  .bench-inner {
+    padding: 10px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  body aside {
+    transition: none !important;
+  }
+}
+
+.compact-time .canvas-corner {
+  top: 10px;
+  left: 20px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.compact-time .canvas-corner b {
+  font-size: 19px;
+  letter-spacing: -0.6px;
+  order: -1;
+}
+.compact-time .canvas-corner small {
+  display: none;
+}
+.compact-time .lens:not(.detached) {
+  top: 7px;
+  right: 9px;
+  width: auto;
+  max-width: min(72vw, 620px);
+  display: flex;
+  align-items: center;
+}
+.compact-time .lens .desk-grip {
+  min-height: 28px;
+  border: 0;
+  border-radius: 10px;
+}
+.compact-time .lens .desk-grip small {
+  display: none;
+}
+.compact-time .lens-body {
+  padding: 4px;
+}
+@media (min-width: 1120px) {
+  .compact-time .lens-body {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .compact-time .lens:not(.detached) {
+    max-width: min(78vw, 760px);
+  }
+}
+.bench-inner .atlas-tabs {
+  padding-bottom: 15px;
+  border-bottom: 1px solid #3b5663;
+  margin-bottom: 20px;
+}
+.bench-grid > section:first-child {
+  padding: 17px 20px;
+  border-left: 2px solid #7ee7cd;
+  background: linear-gradient(90deg, #25454066, transparent);
+}
+.bench-grid > section + section {
+  padding: 16px;
+  background: #192c38;
+  border-radius: 8px;
+  border: 1px solid #35505b;
+}
+.bench .bench-records button {
+  padding: 12px 15px;
+  display: grid;
+  gap: 4px;
+}
+.bench .bench-records small {
+  color: #aac6ce;
+  margin: 0;
+}
+.bench .bench-records {
+  margin-bottom: 42px;
+}
+.bench button[aria-current="true"] {
+  outline: 1px solid #8be3cf;
+}
+@media (max-width: 699px) {
+  .compact-time .canvas-corner {
+    top: 6px;
+    left: 10px;
+  }
+  .compact-time .canvas-corner b {
+    font-size: 16px;
+  }
+  .compact-time .lens:not(.detached) {
+    display: block;
+    top: 34px;
+    left: calc(var(--rail) + 6px);
+    max-width: unset;
+    width: calc(100vw - var(--rail) - 12px);
+  }
+  .compact-time .lens .desk-grip {
+    display: none;
+  }
+  .bench-grid > section:first-child,
+  .bench-grid > section + section {
+    padding: 10px;
+  }
+  .bench .bench-records {
+    display: flex;
+    flex-direction: column;
+  }
+  .bench .bench-records button:last-child {
+    display: block;
+  }
+}
+body aside,
+body.fold aside {
+  z-index: 900;
+}
+.dialog {
+  z-index: 2000;
+}
+.atlas-shelf .shelf-volume {
+  position: relative;
+  padding: 18px 16px 15px 22px;
+  background: linear-gradient(110deg, #254445, #142631 70%);
+  border-left: 5px solid #57978e;
+}
+.atlas-shelf .shelf-volume[data-series="1"] {
+  border-left-color: #a190bc;
+  background: linear-gradient(110deg, #383849, #172834 70%);
+}
+.atlas-shelf .shelf-volume:nth-child(3) {
+  border-left-color: #ad9d74;
+}
+.shelf-volume > button {
+  display: block;
+  margin-top: 14px;
+  padding: 3px 0;
+  background: transparent;
+  color: #b5ddd1;
+  border: 0;
+  font-size: 12px;
+}
+.atlas-shelf .shelf-volume h3 {
+  font-family: Georgia, "SimSun", serif;
+  font-size: 24px;
+}
+.work-drawer[data-surface="work-queue"] .actionrow {
+  border-left: 2px solid #38616a;
+  border-radius: 0 6px 6px 0;
+}
+.work-drawer[data-surface="work-queue"] .actionrow.focus {
+  border-left-color: #e8c68e;
+  background: linear-gradient(90deg, #3d362b66, transparent);
+}
+.work-drawer[data-surface="work-manuscript"] .actionrow.focus {
+  border-left: 3px solid #ac9fc7;
+}
+.work-drawer[data-surface="work-reader"] .reader-paper {
+  box-shadow: inset 5px 0 0 #b9bbad;
+}
+.atlas-changes section {
+  border-top: 2px solid #70ad98;
+}
+.atlas-changes section:first-child {
+  border-top-color: #be8d8e;
+}
+.atlas-changes section b {
+  font:
+    12px Consolas,
+    "Microsoft Yahei",
+    sans-serif;
+  color: #c7d8d4;
+}
+
+#rail-edge:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: -2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  body aside .nav .glyph {
+    transition: transform 0.16s ease;
+  }
+  body aside :is(.nav button, #navfold, .rail-tools button),
+  :is(.atlas-shell, .work-scroll, .desk-settings-body) button:not(.desk-grip button, .size-edge) {
+    transition: background-color 0.16s, color 0.16s, box-shadow 0.16s;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body aside .nav .glyph {
+    transform: none !important;
+  }
+}
+
+@media (hover: hover) {
+  body aside .nav button:not(:disabled, [aria-disabled="true"]):hover .glyph {
+    transform: translateY(-1px) scale(1.12);
+  }
+  body aside :is(.nav button:not(.active), #navfold, .rail-tools button):not(:disabled, [aria-disabled="true"]):hover {
+    background-color: #172d30;
+    color: var(--mint);
+  }
+
+  :is(.atlas-shell, .work-scroll, .desk-settings-body) button:not(.desk-grip button, .size-edge, :disabled, [aria-disabled="true"]):hover {
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 42%, transparent);
+  }
+}

@@ -2,6 +2,7 @@ from copy import deepcopy
 
 import pytest
 
+from novel_factory.application.world_drafts import FULL_STORY, WorldDraftService
 from novel_factory.fixtures import load_fixture, seed_sword_history, create_bound_task, run_command, point
 from novel_factory.domain.errors import DomainError
 from novel_factory.domain.propositions import encode_proposition
@@ -102,3 +103,15 @@ def test_formal_late_knowledge_preserves_target_time_and_supports_retrospection(
     assert holder(25,50)==ids['friend']
     assert holder(31,35)==ids['friend']
     assert holder(31,51)==ids['rival']
+    timeline = query(task, wr, [ids['sword']], [], 50, plane='BELIEF', actor=ids['protagonist'])
+    timeline['query'] = {'kind': 'TIMELINE', 'subject_ids': [ids['sword']], 'entry_kinds': ['OBSERVATION'],
+                         'time_axis': 'SOURCE', 'include_inactive': False}
+    entries = q.query(principal, timeline)['payload']['entries']
+    assert len(entries) == 1 and 'epistemic_mode' not in entries[0]
+    editor = k.issue_grant(principal, wr['work_id'], role_id='human_editor', branch_ids=[wr['branch_id']],
+                           planes=['PLAN', 'BELIEF'], capabilities=['READ'], max_story_time=FULL_STORY)['principal']
+    desk = WorldDraftService(k, editor, wr['work_id'], wr['branch_id'])
+    author_query = {key: timeline[key] for key in ('knowledge_cut', 'subject_time', 'query', 'page_size')}
+    assert desk.world_query(world_ref=wr, **author_query)['payload']['entries'] == [
+        {**entries[0], 'epistemic_mode': 'HEARD'}
+    ]

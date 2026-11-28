@@ -111,6 +111,18 @@ def test_pg_tool_uses_exact_supported_url_without_editing_parent_environment(mon
     assert all(os.environ[key] == "" for key in ROUTING_VARIABLES)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Project Unix sockets run under Linux or WSL")
+def test_explicit_unix_socket_uses_same_directory_and_port_for_backup_tools():
+    base = "postgresql+psycopg://nf_dev@/nf_generated?host=/private/nf/socket"
+    child = BackupService._pg_env(base + "&port=56459")
+    assert (child["PGHOST"], child["PGPORT"], child["PGDATABASE"]) == ("/private/nf/socket", "56459", "nf_generated")
+    for ambiguous in (base, base + "&port=5432&port=5433", base.replace("/private", "relative") + "&port=5432",
+                      base.replace("/private/nf/socket", "/first,/other") + "&port=5432"):
+        with pytest.raises(DomainError) as denied:
+            BackupService.validate_connection_target(ambiguous)
+        assert denied.value.code == "BACKUP_TARGET_AMBIGUOUS"
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Windows PostgreSQL binaries use .exe")
 def test_windows_backup_invokes_native_client_with_explicit_target(monkeypatch, tmp_path):
     executable = tmp_path / "pg_dump.exe"

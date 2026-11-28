@@ -85,6 +85,8 @@ def _perspective(facts):
 
 def _condition(position, condition):
     kind = condition["kind"]
+    if "at" in condition:
+        return None
     if kind == "STATE_EQUALS":
         predicate = condition["predicate"]
         value = position.get((condition["subject_id"], ALIASES.get(predicate, predicate)))

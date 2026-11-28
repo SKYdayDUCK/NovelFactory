@@ -1,0 +1,667 @@
+.atlas-shell {
+  --atlas-height: 100dvh;
+  --atlas-motion: 330ms cubic-bezier(.22, .8, .25, 1);
+  --toolbar-width: 322px;
+  --ruler-line: #396b70;
+  --ruler-mark: #98b9c5;
+}
+body.compact-time {
+  --compact-height: max(min(145px, 44dvh), 30dvh);
+  --dock-gap: 16px;
+  --dock-space: 8px;
+  --dock-w: clamp(280px, 24vw, 380px);
+  --dock-top: calc(var(--compact-height) + var(--dock-space));
+  --dock-col: calc(100dvh - var(--dock-top) - var(--dock-gap));
+  --ai-small-h: 56px;
+  --rec-max: var(--dock-col);
+  --ai-max: var(--dock-col);
+  --rec-band: min(25dvh, 244px);
+  --ai-band: min(24dvh, 220px);
+}
+.compact-time .atlas-shell {
+  --atlas-height: var(--compact-height);
+}
+#view > .atlas-shell {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: var(--atlas-height) minmax(0, 1fr);
+  transition: grid-template-rows var(--atlas-motion);
+}
+.atlas-no-transition #view > .atlas-shell,
+.atlas-no-transition #event-bench {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .atlas-shell { --atlas-motion: 0ms linear; }
+}
+
+.atlas-shell > .lens[data-surface="lens"] {
+  container: atlas-lens / inline-size;
+  display: block;
+  box-sizing: border-box;
+  width: min(var(--toolbar-width), calc(100vw - var(--rail) - 22px));
+  max-width: none;
+  z-index: 15;
+  border-radius: 11px;
+}
+.atlas-shell > .lens[data-surface="lens"]:not(.detached) {
+  --toolbar-offset: 8px;
+  top: var(--toolbar-offset);
+  right: var(--toolbar-offset);
+  left: auto;
+}
+.in-drawer .atlas-shell > .lens[data-surface="lens"]:not(.detached) {
+  visibility: hidden;
+}
+.atlas-shell > .lens[data-surface="lens"] .atlas-toolbar {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) max-content;
+  grid-template-rows: 30px;
+  gap: 7px;
+  align-items: center;
+  margin: 0;
+  padding: 6px;
+}
+.atlas-shell > .lens[data-surface="lens"] .atlas-drag-handle {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 30px;
+  height: 30px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  color: #93b3bd;
+  background: #142530;
+  border: 1px solid #2c414c;
+  border-radius: 6px;
+  cursor: grab;
+  touch-action: none;
+}
+.atlas-shell > .lens[data-surface="lens"] .atlas-drag-handle:active {
+  cursor: grabbing;
+}
+.atlas-shell > .lens[data-surface="lens"] .atlas-drag-handle:hover {
+  color: #b5ffee;
+  background: #233940;
+  border-color: #477476;
+}
+.atlas-drag-handle i {
+  width: 3px;
+  height: 3px;
+  margin: -8px 4px 0 0;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 5px 0 currentColor, 0 5px currentColor, 5px 5px currentColor, 0 10px currentColor, 5px 10px currentColor;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .atlas-shell > .lens[data-surface="lens"] .atlas-drag-handle {
+    transition: color 160ms ease, background-color 160ms ease, border-color 160ms ease;
+  }
+}
+.atlas-shell > .lens[data-surface="lens"] .atlas-view-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  box-sizing: border-box;
+  height: 30px;
+  margin: 0;
+  padding: 2px;
+  gap: 2px;
+  background: #0d1822;
+  border: 1px solid #2b424c;
+  border-radius: 8px;
+}
+.atlas-shell > .lens[data-surface="lens"] .atlas-view-tabs button,
+.atlas-shell > .lens[data-surface="lens"] .atlas-view-actions button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  box-sizing: border-box;
+  min-width: 0;
+  height: 24px;
+  margin: 0;
+  gap: 4px;
+  padding: 0 5px;
+  white-space: nowrap;
+  background: transparent;
+  border: 1px solid transparent;
+}
+.atlas-shell > .lens[data-surface="lens"] .atlas-view-tabs button {
+  overflow: hidden;
+  color: #a5c0ca;
+  font-size: 12px;
+  font-weight: 650;
+  border-radius: 6px;
+}
+.atlas-view-tabs button span {
+  color: #81bcb8;
+  font: 15px/1 "Segoe UI Symbol", sans-serif;
+}
+.atlas-shell > .lens[data-surface="lens"] .atlas-view-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0;
+  padding: 0 0 0 5px;
+  border-left: 1px solid #2a404b;
+}
+.atlas-shell > .lens[data-surface="lens"] .atlas-view-actions button {
+  color: #9ab2be;
+  font-size: 11px;
+  border-radius: 5px;
+}
+.atlas-view-actions button span {
+  color: #91a7b6;
+  font: 12px/1 "Segoe UI Symbol", sans-serif;
+}
+.atlas-shell > .lens[data-surface="lens"] .atlas-toolbar button:hover {
+  color: #c5fff0;
+  background: #1d3940;
+}
+.atlas-shell > .lens[data-surface="lens"] .atlas-view-tabs button[aria-pressed="true"] {
+  color: #b5ffee;
+  border-color: #3e746c;
+  background: linear-gradient(135deg, #254a4b, #182e36);
+}
+.atlas-shell > .lens[data-surface="lens"] .atlas-view-actions button[aria-pressed="true"],
+.atlas-shell > .lens[data-surface="lens"] .atlas-view-actions button[aria-expanded="true"] {
+  color: #b5ffee;
+  border-color: #345f5b;
+  background: #182f35;
+}
+.atlas-shell > .lens[data-surface="lens"] .atlas-world-time {
+  display: grid;
+  grid-template-columns: max-content minmax(30px, 1fr) minmax(48px, 66px);
+  gap: 8px;
+  align-items: center;
+  box-sizing: border-box;
+  min-height: 31px;
+  margin: 0;
+  padding: 6px 9px;
+  border-top: 1px solid #2d414b;
+  font-size: 11px;
+  color: #a9c5cc;
+}
+.atlas-shell > .lens[data-surface="lens"] .atlas-world-time[hidden] {
+  display: none;
+}
+.atlas-world-time output {
+  color: #b9f3e2;
+  font: 11px Consolas, monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
+}
+.atlas-world-time input,
+.entity-track input {
+  width: 100%;
+  margin: 0;
+  accent-color: #85ebd1;
+  cursor: ew-resize;
+}
+.atlas-shell .lens #graph-filter-body {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  box-sizing: border-box;
+  width: 100%;
+  max-height: min(72dvh, 530px);
+  overflow: auto;
+  padding: 10px;
+  border: 1px solid #36525d;
+  border-radius: 10px;
+  background: #14242efc;
+  box-shadow: 0 10px 34px #030a12a8;
+}
+.atlas-filter-popover label,
+.atlas-filter-popover button {
+  font-size: 12px;
+}
+#atlas-role-help {
+  display: block;
+  margin-top: 6px;
+  color: #a3bdc8;
+  font-size: 11px;
+}
+.atlas-filter-popover .atlas-filters button i {
+  display: inline-block;
+  margin-right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--node-color);
+}
+.atlas-filter-actions,
+.atlas-time-location {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 6px;
+  padding: 9px 0 0;
+}
+.atlas-names-setting {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  margin-top: 10px;
+}
+.atlas-names-setting input {
+  accent-color: #85ebd1;
+}
+.atlas-time-location label {
+  display: grid;
+  gap: 3px;
+}
+.atlas-time-location input {
+  width: 92px;
+}
+@media (max-width: 690px) {
+  .atlas-shell .canvas-corner {
+    top: 11px;
+    left: 10px;
+    display: grid;
+    gap: 3px;
+    max-width: max(46px, calc(100% - var(--toolbar-width) - 27px));
+  }
+  .atlas-shell .canvas-corner :is(b, span) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .atlas-shell .canvas-corner b {
+    order: -1;
+    font-size: 16px;
+  }
+}
+@media (max-width: 530px) {
+  .atlas-shell { --toolbar-width: 286px; }
+}
+@media (max-width: 440px) {
+  .atlas-shell { --toolbar-width: 246px; }
+}
+@container atlas-lens (max-width: 300px) {
+  .atlas-shell > .lens[data-surface="lens"] .atlas-toolbar {
+    gap: 5px;
+  }
+  .atlas-shell > .lens[data-surface="lens"] .atlas-view-tabs button,
+  .atlas-shell > .lens[data-surface="lens"] .atlas-view-actions button {
+    padding-inline: 3px;
+    gap: 2px;
+    font-size: 10px;
+  }
+}
+@container atlas-lens (max-width: 250px) {
+  .atlas-shell > .lens[data-surface="lens"] .atlas-toolbar {
+    gap: 3px;
+    padding-inline: 4px;
+  }
+  .atlas-view-tabs button span, .atlas-view-actions button span {
+    font-size: 11px;
+  }
+}
+
+#event-bench {
+  opacity: 0;
+  border-top: 1px solid #789ea447;
+  background: linear-gradient(155deg, #142934b8, #0a1723db);
+  transition: opacity var(--atlas-motion);
+}
+.compact-time #event-bench {
+  opacity: 1;
+}
+
+/* The default dock keeps both scroll areas outside the event reader. */
+body > .atlas-float[data-window="ai"]:not(.detached, .desk-full) {
+  right: 18px;
+  bottom: 16px;
+}
+.atlas-float[data-window="ai"].ai-small {
+  width: clamp(234px, 22vw, 382px);
+}
+.atlas-float[data-window="ai"].ai-small header {
+  gap: 4px;
+}
+.atlas-float[data-window="ai"].ai-small header strong {
+  display: -webkit-box;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+body.compact-time:has(> .atlas-float[data-window="ai"].ai-small:not(.detached, .desk-full, [hidden])) {
+  --rec-max: calc(var(--dock-col) - var(--ai-small-h) - var(--dock-space));
+}
+body.compact-time:has(#record-drawer.extended:not(.detached, .desk-full)):has(> .atlas-float[data-window="ai"]:not(.ai-small, .detached, .desk-full, [hidden])) {
+  --rec-max: calc((var(--dock-col) - var(--dock-space)) / 2);
+  --ai-max: calc((var(--dock-col) - var(--dock-space)) / 2);
+  --rec-band: clamp(86px, 17dvh, 146px);
+  --ai-band: clamp(52px, 15dvh, 136px);
+}
+body.compact-time #record-drawer.extended:not(.detached, .desk-full) {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  top: var(--dock-top);
+  right: var(--dock-gap);
+}
+body.compact-time #record-drawer.extended:not(.detached, .desk-full) > [data-grip] {
+  flex: none;
+}
+body.compact-time #record-drawer.extended:not(.detached, .desk-full) > #record-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+}
+body.compact-time > .atlas-float[data-window="ai"]:not(.ai-small, .detached, .desk-full) {
+  box-sizing: border-box;
+  right: var(--dock-gap);
+  width: var(--dock-w);
+  max-height: var(--ai-max);
+}
+body.compact-time:has(> .atlas-float[data-window="ai"].ai-small:not(.detached, .desk-full, [hidden])) #event-bench > .bench-inner {
+  padding-bottom: calc(var(--ai-small-h) + var(--dock-gap) + 6px);
+}
+@media (min-width: 920px) {
+  body.compact-time #record-drawer.extended:not(.detached, .desk-full) {
+    width: var(--dock-w);
+    max-height: var(--rec-max);
+  }
+  body.compact-time:has(#record-drawer.extended:not(.detached, .desk-full)) #event-bench,
+  body.compact-time:has(> .atlas-float[data-window="ai"]:not(.ai-small, .detached, .desk-full, [hidden])) #event-bench {
+    padding-right: calc(var(--dock-w) + var(--dock-gap) + 6px);
+  }
+}
+@media (max-width: 919.98px) {
+  body.compact-time #record-drawer.extended:not(.detached, .desk-full) {
+    left: calc(var(--rail) + 8px);
+    width: auto;
+    height: var(--rec-band);
+    max-height: none;
+  }
+  body.compact-time > .atlas-float[data-window="ai"]:not(.ai-small, .detached, .desk-full) {
+    left: calc(var(--rail) + 8px);
+    width: auto;
+    height: var(--ai-band);
+    max-height: none;
+  }
+  body.compact-time > .atlas-float[data-window="ai"]:not(.ai-small, .detached, .desk-full) > article {
+    flex: 1 1 auto;
+    max-height: none;
+  }
+  body.compact-time:has(#record-drawer.extended:not(.detached, .desk-full)) #event-bench {
+    padding-top: calc(var(--rec-band) + var(--dock-space) * 2);
+  }
+  body.compact-time:has(> .atlas-float[data-window="ai"]:not(.ai-small, .detached, .desk-full, [hidden])) #event-bench {
+    padding-bottom: calc(var(--ai-band) + var(--dock-gap) + var(--dock-space));
+  }
+}
+.bench-inner {
+  min-width: 0;
+  position: relative;
+}
+.atlas-event-content,
+.atlas-empty {
+  max-width: 1060px;
+  margin: 0 auto;
+}
+.atlas-event-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: start;
+  gap: 4px 16px;
+}
+.atlas-event-links {
+  display: flex;
+  justify-content: end;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 0 0 11px;
+}
+.atlas-event-content h2 {
+  max-width: 30em;
+  font-size: clamp(20px, 2.55vw, 36px);
+  overflow-wrap: anywhere;
+}
+.atlas-event-content h3,
+.atlas-evidence h4 {
+  margin: 12px 0 8px;
+}
+.atlas-event-content .event-description {
+  font-size: 15px;
+  max-width: 75ch;
+}
+.atlas-event-cluster {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0;
+}
+.atlas-event-cluster label {
+  color: #a6c3cd;
+}
+.atlas-event-cluster select {
+  min-width: 0;
+  max-width: min(100%, 47ch);
+}
+#record-drawer .desk-grip output {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#record-drawer .desk-grip {
+  gap: 6px;
+  padding-inline: 8px;
+}
+#record-body .atlas-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+#record-body .atlas-footer label {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 6px;
+  white-space: nowrap;
+}
+#record-body .atlas-footer:is(:first-child, :has(#atlas-subject)) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+#record-body .atlas-footer :is(select, input) {
+  min-width: 0;
+  max-width: 100%;
+  flex: 1;
+}
+.atlas-cognition select,
+.atlas-event-cluster select {
+  padding: 4px 7px;
+  border: 1px solid #385967;
+  border-radius: 5px;
+  color: #d0e4e5;
+  background: #152a36;
+}
+:is(.bench-inner, #record-body, .atlas-float article) {
+  scrollbar-width: thin;
+  scrollbar-color: #3e626e #10232d;
+}
+.atlas-participants {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.atlas-participants span {
+  padding: 4px 8px;
+  border: 1px solid #345461;
+  border-radius: 6px;
+  color: #bfdbdb;
+}
+.event-changes,
+.atlas-evidence ul {
+  padding-left: 20px;
+  color: #c0d4db;
+}
+.atlas-evidence {
+  margin-top: 18px;
+  border-top: 1px solid #38515e;
+}
+.atlas-evidence li {
+  margin: 5px 0;
+  overflow-wrap: anywhere;
+}
+.atlas-evidence code,
+.atlas-versions code {
+  color: #8db8c3;
+}
+.atlas-cognition {
+  clear: both;
+  margin-top: 22px;
+}
+.atlas-cognition header {
+  position: static;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  background: transparent;
+}
+.atlas-cognition table,
+.atlas-table-scroll table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  margin: 10px 0 16px;
+  border: 1px solid #35505e;
+  border-radius: 8px;
+  table-layout: auto;
+}
+.reader-paper .atlas-participants span {
+  border-color: #849790;
+  background: #d9dfd6;
+  color: #29473d;
+}
+.reader-paper .atlas-cognition caption { color: #214e42; }
+.reader-paper .atlas-evidence li,
+.reader-paper .atlas-evidence code { color: #34564d; }
+
+.atlas-cognition caption {
+  text-align: left;
+  padding: 5px 0;
+  color: #9de6d3;
+  font-weight: 600;
+}
+.atlas-cognition th,
+.atlas-cognition td,
+.atlas-table-scroll th,
+.atlas-table-scroll td {
+  text-align: left;
+  padding: 8px;
+  border-bottom: 1px solid #293f4a;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.atlas-cognition th,
+.atlas-table-scroll th {
+  color: #a4bfc8;
+  background: #1a2f3a;
+}
+.atlas-cognition td:first-child,
+.atlas-table-scroll td:first-child {
+  white-space: nowrap;
+}
+.atlas-cognition :is(th, td):not(:nth-child(3)) {
+  white-space: nowrap;
+}
+.atlas-cognition tbody tr:last-child td,
+.atlas-table-scroll tbody tr:last-child td {
+  border-bottom: 0;
+}
+.atlas-cognition details,
+.atlas-table-scroll details {
+  margin: 6px 0 0;
+  color: #a9bcc8;
+}
+.atlas-table-scroll {
+  overflow-x: auto;
+}
+
+.entity-track {
+  --ruler-line: #396b70;
+  --ruler-mark: #98b9c5;
+  border: 1px solid #314a56;
+  border-radius: 8px;
+  margin: 10px 0 18px;
+  padding: 10px 11px;
+  background: linear-gradient(180deg, #122434, #10222b);
+}
+.entity-track-ruler {
+  height: 10px;
+  border-bottom: 1px solid var(--ruler-line);
+  background: repeating-linear-gradient(90deg, #466675 0 1px, #0000 1px 20px);
+}
+.entity-track-labels {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+  margin: 4px 0 7px;
+  color: var(--ruler-mark);
+  font: 11px Consolas, "Microsoft YaHei", monospace;
+}
+.entity-track-labels output {
+  color: #b6f7e6;
+  text-align: center;
+}
+.entity-track-markers {
+  position: relative;
+  height: 12px;
+  margin: 7px 5px 11px;
+  background: linear-gradient(0deg, transparent 5px, var(--ruler-line) 5px 7px, transparent 7px);
+}
+.entity-track .entity-marker {
+  position: absolute;
+  box-sizing: border-box;
+  top: 1px;
+  left: var(--marker);
+  width: 10px;
+  height: 10px;
+  padding: 0;
+  transform: translateX(-50%) rotate(45deg);
+  background: #4d8094;
+  border: 1px solid #8db9c9;
+  border-radius: 2px;
+}
+.entity-track .entity-marker[aria-pressed="true"],
+.entity-track .entity-marker:hover {
+  background: #92f4d6;
+  box-shadow: 0 0 10px #7dfbd4a8;
+}
+.entity-track .entity-marker[data-current-state] {
+  border-color: #baf5e2;
+}
+.atlas-versions {
+  display: grid;
+  gap: 6px;
+}
+.atlas-versions [data-world-version] {
+  text-align: left;
+  display: grid;
+  grid-template-columns: minmax(66px, 1fr) auto auto;
+  gap: 6px;
+  align-items: baseline;
+}
+.atlas-versions [aria-current="true"] {
+  border-color: #63a798;
+  background: #1c373b;
+}
+.atlas-versions [aria-current="true"] span {
+  color: #99e2d1;
+  grid-column: 1 / -1;
+}
+.atlas-read-error {
+  color: #f3b2a0 !important;
+}

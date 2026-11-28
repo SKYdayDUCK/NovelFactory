@@ -64,7 +64,7 @@ def advance_volume_scene(kernel, repo, gateway, owner, cursor):
     if not running:
         require(
             checkpoint["world_ref"] == wr
-            and plan["plan_ref"] == _selected(repo, work, PlanningService.selection_key(volume)),
+            and plan["plan_ref"] == PlanningService(kernel).selected_plan(repo, wr, volume),
             "STALE_PLAN",
             "Simulation must start on the published cut and reviewed plan",
         )
@@ -136,7 +136,7 @@ def advance_volume_scene(kernel, repo, gateway, owner, cursor):
         "HEAD_CONFLICT",
         "Volume scene was overtaken by another world change",
     )
-    selected = _selected(repo, work, PlanningService.selection_key(volume))
+    selected = PlanningService(kernel).selected_plan(repo, wr, volume)
     adopted = kernel.artifact(repo, selected, work, kind="PLAN_REVISION")["payload"]
     events = [*record["environment_events"], *joint["accepted_event_refs"]]
     at = _point(plan["start_tick"], 5)

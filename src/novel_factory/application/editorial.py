@@ -324,6 +324,9 @@ class ReviewService:
             ref = self.kernel._blob(report)
             self.kernel._register_artifact(repo, ref, wr["work_id"], report, "REVIEW_REPORT", principal.principal_id)
             self.kernel._receipt(repo, principal, wr, "REVIEW_SUBMIT", key, request, ref)
+            repo.outbox("editorial.review_submitted", "artifact", ref["artifact_revision_id"],
+                        {"world_ref": wr, "review_ref": ref, "outcome": request["outcome"]},
+                        "editorial-review:" + ref["artifact_revision_id"])
         return ref
 
     def save_memory(self, principal, request):
@@ -496,6 +499,8 @@ class ReviewService:
             repo.add("selections", {"work_id": wr["work_id"], "selection_kind": "EDIT_SESSION:" + payload["session_id"],
                                     "artifact_ref": ref, "epoch": 0})
             self.kernel._receipt(repo, principal, wr, "EDIT_START", key, request, ref)
+            repo.outbox("editorial.session_started", "artifact", ref["artifact_revision_id"],
+                        {"world_ref": wr, "session_ref": ref}, "editorial-session:" + ref["artifact_revision_id"])
         return ref
 
     def record_decision(self, principal, request):
@@ -586,6 +591,9 @@ class ReviewService:
             self.kernel._register_artifact(repo, ref, wr["work_id"], payload, "EDITORIAL_DECISION", principal.principal_id)
             repo.change("selections", selection_key, {"artifact_ref": ref, "epoch": selected["epoch"] + 1})
             self.kernel._receipt(repo, principal, wr, "EDIT_DECIDE", key, request, ref)
+            repo.outbox("editorial.decision_recorded", "artifact", ref["artifact_revision_id"],
+                        {"world_ref": wr, "decision_ref": ref, "phase": request["phase"]},
+                        "editorial-decision:" + ref["artifact_revision_id"])
         return ref
 
     def _final_reviews(self, repo, principal, binding, review_refs, decision_refs):
@@ -657,6 +665,8 @@ class ReviewService:
             repo.add("selections", {"work_id": wr["work_id"], "selection_kind": "EDITORIAL_APPROVAL_ACTIVE:" + approval["approval_id"],
                                     "artifact_ref": ref, "epoch": 0})
             self.kernel._receipt(repo, principal, wr, "EDITORIAL_APPROVE", key, request, ref)
+            repo.outbox("editorial.approved", "artifact", ref["artifact_revision_id"],
+                        {"world_ref": wr, "approval_ref": ref}, "editorial-approved:" + ref["artifact_revision_id"])
             from .rolling_publication import record_editorial
             record_editorial(self.kernel, repo, binding, ref)
         return ref

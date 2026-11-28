@@ -1,9 +1,20 @@
 """PostgreSQL task, budget and reliable-delivery tables in shared metadata."""
 from sqlalchemy import (
     BigInteger, CheckConstraint, Column, DateTime, ForeignKey, ForeignKeyConstraint, Index, Integer,
-    MetaData, Numeric, String, Table, Text, UniqueConstraint, text,
+    MetaData, Numeric, String, Table, Text, UniqueConstraint, literal_column, text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
+
+
+def outbox_world_scope(payload):
+    # Literal paths and predicate let PostgreSQL match the partial expression
+    # index even when it uses a generic plan for a prepared history query.
+    path_text = payload.op("#>>", return_type=Text)
+    return (
+        path_text(literal_column("'{world_ref,work_id}'")),
+        path_text(literal_column("'{world_ref,branch_id}'")),
+        payload.bool_op("?")(literal_column("'world_ref'")),
+    )
 
 
 def define_reliability_tables(metadata: MetaData) -> dict[str, Table]:
@@ -20,6 +31,8 @@ def define_reliability_tables(metadata: MetaData) -> dict[str, Table]:
         Column("role_id", Text, nullable=False),
         Column("state", String(24), nullable=False),
         Column("generation", Integer, nullable=False, server_default="0"),
+        Column("priority", Integer, nullable=False, server_default="0"),
+        Column("priority_version", BigInteger, nullable=False, server_default="0"),
         Column("context_bundle_id", uid(), nullable=True),
         Column("dependency_fingerprint", String(64), nullable=True),
         Column("lease_owner", Text),
@@ -32,6 +45,7 @@ def define_reliability_tables(metadata: MetaData) -> dict[str, Table]:
         ForeignKeyConstraint(["work_id", "branch_id"], ["nf_branches.work_id", "nf_branches.branch_id"]),
         ForeignKeyConstraint(["grant_id"], ["nf_grants.grant_id"]),
         CheckConstraint("generation >= 0", name="ck_task_generation"),
+        CheckConstraint("priority BETWEEN -1 AND 1", name="ck_task_priority"),
         CheckConstraint("state IN ('BLOCKED','READY','RUNNING','RESULT_STORED','VALIDATING','WAITING_REVIEW','ACCEPTED','STALE','PAUSED','CANCELLED','FAILED')", name="ck_task_state"),
         CheckConstraint("state != 'RUNNING' OR (lease_owner IS NOT NULL AND lease_expiry IS NOT NULL)", name="ck_running_lease"),
         CheckConstraint("state NOT IN ('RESULT_STORED','VALIDATING','WAITING_REVIEW','ACCEPTED') OR (context_bundle_id IS NOT NULL AND dependency_fingerprint IS NOT NULL)", name="ck_task_bound_context"),
@@ -132,6 +146,12 @@ def define_reliability_tables(metadata: MetaData) -> dict[str, Table]:
         CheckConstraint("state IN ('PENDING','DELIVERING','DELIVERED')", name="ck_outbox_state"),
     )
     Index("ix_outbox_pending", outbox.c.state, outbox.c.created_at)
+    history_work, history_branch, has_world_ref = outbox_world_scope(outbox.c.payload)
+    Index(
+        "ix_outbox_author_history",
+        history_work, history_branch, outbox.c.created_at.desc(), outbox.c.outbox_id.desc(),
+        postgresql_where=has_world_ref,
+    )
     inbox = Table(
         "nf_inbox", metadata,
         Column("consumer", Text, primary_key=True),

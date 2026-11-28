@@ -82,7 +82,7 @@ class RollingPlanning:
                 "REFERENCE_FROZEN",
                 "Reference is already frozen",
             )
-            ref = _selection(repo, wr["work_id"], self.plans.selection_key(volume))
+            ref = self.plans.selected_plan(repo, wr, volume)
             require(ref, "PLAN_SELECTION_CONFLICT", "Select a volume plan first")
             while True:
                 plan = self.kernel.artifact(repo, ref, wr["work_id"], kind="PLAN_REVISION")[
@@ -129,7 +129,7 @@ class RollingPlanning:
             "task_inputs", {"task_id": task["task_id"], "generation": task["generation"]}
         )["spec"]
         cut = context["read_cut"]
-        manifest = _selection(repo, wr["work_id"], "PLAN_MANIFEST:" + volume)
+        manifest = self.plans.selected_manifest(repo, wr, volume)
         work = repo.one("works", {"work_id": wr["work_id"]})
         require(
             task["world_ref"] == wr
@@ -231,7 +231,7 @@ class RollingPlanning:
 
         def check(repo, revision):
             require(
-                _selection(repo, wr["work_id"], self.plans.selection_key(volume)) == prior_plan_ref
+                self.plans.selected_plan(repo, wr, volume) == prior_plan_ref
                 and self.kernel.head(repo, wr["work_id"], wr["branch_id"]) == wr,
                 "PLAN_SELECTION_CONFLICT",
                 "Review current world and plan",
@@ -492,7 +492,7 @@ class RollingPlanning:
     def _check_window(self, repo, wr, cp, plan, window, *, composing=False):
         work = wr["work_id"]
         require(
-            (composing or _selection(repo, work, self.plans.selection_key(cp["volume_id"]))
+            (composing or self.plans.selected_plan(repo, wr, cp["volume_id"])
              == cp["prior_plan_ref"])
             and _selection(repo, work, _anchor_name(wr, cp["volume_id"]))
             == cp["reference_timeline_ref"],

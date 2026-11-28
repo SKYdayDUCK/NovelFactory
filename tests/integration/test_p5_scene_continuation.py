@@ -200,7 +200,7 @@ def test_bounded_two_scene_chain(kernel_env, choice):
             interactions = repo.many("simulation_interactions", {"work_id": work})
             selected = repo.one(
                 "selections",
-                {"work_id": work, "selection_kind": plans.selection_key(plan["volume_id"])},
+                {"work_id": work, "selection_kind": plans.branch_selection_key(wr, plan["volume_id"])},
             )
             if choice == "wrong_trigger":
                 assert next_scene == {
@@ -447,7 +447,7 @@ def finish_next_volume(
                 "selections",
                 {
                     "work_id": work,
-                    "selection_kind": PlanningService.selection_key(plan["volume_id"]),
+                    "selection_kind": PlanningService.branch_selection_key(wr, plan["volume_id"]),
                 },
             )["artifact_ref"]
             == target_ref
