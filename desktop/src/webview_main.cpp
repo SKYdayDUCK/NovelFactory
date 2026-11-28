@@ -128,6 +128,7 @@ Arguments arguments() {
 
 constexpr std::pair<std::string_view, std::wstring_view> serviceRoutes[] = {
     {"world.read", L"/world-draft/read"}, {"world.subjects", L"/world-draft/subjects"},
+    {"world.workspaceRead", L"/world-draft/workspace_read"}, {"world.workspaceSave", L"/world-draft/workspace_save"},
     {"world.query", L"/world-draft/query"}, {"world.activity", L"/world-draft/activity"},
     {"world.atlas_versions", L"/world-draft/atlas_versions"},
     {"world.atlas_entity", L"/world-draft/atlas_entity"},

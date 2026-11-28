@@ -559,7 +559,9 @@
           "search",
           "subjects",
           "submit",
-          "workflow"
+          "workflow",
+          "workspace_read",
+          "workspace_save"
         ]
       }
     },
@@ -699,6 +701,14 @@
       "workflow": {
         "mcp": "nf_world_draft_workflow",
         "schemaPointer": "#/nf_world_draft_workflow/inputSchema"
+      },
+      "workspace_read": {
+        "mcp": "nf_world_draft_workspace_read",
+        "schemaPointer": "#/nf_world_draft_workspace_read/inputSchema"
+      },
+      "workspace_save": {
+        "mcp": "nf_world_draft_workspace_save",
+        "schemaPointer": "#/nf_world_draft_workspace_save/inputSchema"
       }
     }
   },
@@ -15788,6 +15798,380 @@
       "type": "object",
       "properties": {},
       "required": [],
+      "additionalProperties": false
+    },
+    "source": "src/novel_factory/interfaces/mcp_stdio.py"
+  },
+  "nf_world_draft_workspace_read": {
+    "transport": "nf-mcp",
+    "description": "Read the caller's private workspace for this branch, with its authorized reading location.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "source": "src/novel_factory/interfaces/mcp_stdio.py"
+  },
+  "nf_world_draft_workspace_save": {
+    "transport": "nf-mcp",
+    "description": "Patch the caller's private layout. Panels merge by name; null clears a panel override or the location. Use the epoch from workspace_read.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "patch": {
+          "type": "object",
+          "properties": {
+            "panels": {
+              "type": "object",
+              "propertyNames": {
+                "enum": [
+                  "lens",
+                  "records",
+                  "settings",
+                  "windows",
+                  "win-detail",
+                  "win-history",
+                  "win-version",
+                  "win-ai",
+                  "win-catalog",
+                  "work-overview",
+                  "work-reader",
+                  "work-library",
+                  "work-manuscript",
+                  "work-queue"
+                ]
+              },
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "dock": {
+                        "enum": [
+                          "default",
+                          "floating"
+                        ]
+                      },
+                      "state": {
+                        "enum": [
+                          "normal",
+                          "fullscreen",
+                          "hidden",
+                          "closed"
+                        ]
+                      },
+                      "rect": {
+                        "type": "object",
+                        "properties": {
+                          "left": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 65535
+                          },
+                          "top": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 65535
+                          },
+                          "width": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 65535
+                          },
+                          "height": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 65535
+                          },
+                          "viewport_width": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 65535
+                          },
+                          "viewport_height": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 65535
+                          },
+                          "rail": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 65535
+                          },
+                          "auto_size": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "left",
+                          "top",
+                          "width",
+                          "height",
+                          "viewport_width",
+                          "viewport_height",
+                          "rail",
+                          "auto_size"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "compact": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "dock",
+                      "state"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "page": {
+              "enum": [
+                "overview",
+                "world",
+                "reader",
+                "library",
+                "manuscript",
+                "queue"
+              ]
+            },
+            "reader_mode": {
+              "enum": [
+                "events",
+                "nodes",
+                "canon",
+                "books"
+              ]
+            },
+            "display": {
+              "type": "object",
+              "properties": {
+                "drag": {
+                  "enum": [
+                    "direct",
+                    "alt"
+                  ]
+                },
+                "rail_width": {
+                  "type": "integer",
+                  "minimum": 160,
+                  "maximum": 390
+                },
+                "rail_folded": {
+                  "type": "boolean"
+                },
+                "records_expanded": {
+                  "type": "boolean"
+                },
+                "filters_open": {
+                  "type": "boolean"
+                },
+                "sync_time": {
+                  "type": "boolean"
+                },
+                "node_names": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "drag",
+                "rail_width",
+                "rail_folded",
+                "records_expanded",
+                "filters_open",
+                "sync_time",
+                "node_names"
+              ],
+              "additionalProperties": false
+            },
+            "timeline": {
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "enum": [
+                    "time",
+                    "graph"
+                  ]
+                },
+                "docked": {
+                  "type": "boolean"
+                },
+                "start": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "span": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000000000
+                },
+                "time_point": {
+                  "additionalProperties": false,
+                  "description": "tick uses work calendar; phase is accepted causal stage, never database sequence or model completion order.",
+                  "properties": {
+                    "phase": {
+                      "maximum": 2147483647,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "tick": {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "tick",
+                    "phase"
+                  ],
+                  "type": "object"
+                },
+                "graph_point": {
+                  "additionalProperties": false,
+                  "description": "tick uses work calendar; phase is accepted causal stage, never database sequence or model completion order.",
+                  "properties": {
+                    "phase": {
+                      "maximum": 2147483647,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "tick": {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "tick",
+                    "phase"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "mode",
+                "docked",
+                "start",
+                "span",
+                "time_point",
+                "graph_point"
+              ],
+              "additionalProperties": false
+            },
+            "location": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "world_ref": {
+                      "additionalProperties": false,
+                      "description": "All three identifiers are checked together against an immutable branch/revision membership; main is resolved before issue.",
+                      "properties": {
+                        "branch_id": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "work_id": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "world_revision_id": {
+                          "format": "uuid",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "work_id",
+                        "branch_id",
+                        "world_revision_id"
+                      ],
+                      "type": "object"
+                    },
+                    "entity_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "selection": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "event_ref": {
+                              "type": "object",
+                              "properties": {
+                                "occurrence_id": {
+                                  "type": "string",
+                                  "format": "uuid"
+                                },
+                                "event_version_id": {
+                                  "type": "string",
+                                  "format": "uuid"
+                                }
+                              },
+                              "required": [
+                                "occurrence_id",
+                                "event_version_id"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "event_ref"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "entry_id": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "actor_id": {
+                              "type": "string",
+                              "format": "uuid"
+                            }
+                          },
+                          "required": [
+                            "entry_id",
+                            "actor_id"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "world_ref"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [],
+          "additionalProperties": false,
+          "minProperties": 1
+        },
+        "expected_epoch": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "patch",
+        "expected_epoch"
+      ],
       "additionalProperties": false
     },
     "source": "src/novel_factory/interfaces/mcp_stdio.py"

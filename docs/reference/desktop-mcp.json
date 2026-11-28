@@ -553,6 +553,20 @@
       "binding": "author_desk",
       "credential": "session",
       "input_schema_sha256": "d746974fa9afd5e951f76f9af38954b0ad7f436f2120dc974da65e5ee39f856f"
+    },
+    "world.workspaceRead": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/world-draft/workspace_read",
+      "mcp": "nf_world_draft_workspace_read",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "d746974fa9afd5e951f76f9af38954b0ad7f436f2120dc974da65e5ee39f856f"
+    },
+    "world.workspaceSave": {
+      "http": "/api/v1/works/{work_id}/branches/{branch_id}/world-draft/workspace_save",
+      "mcp": "nf_world_draft_workspace_save",
+      "binding": "author_desk",
+      "credential": "session",
+      "input_schema_sha256": "faab7a7cbe67a49d4e6fba52a202e76d3b7a134b23a475934a6c40568b904d15"
     }
   },
   "session_operations": {

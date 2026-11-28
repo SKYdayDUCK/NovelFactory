@@ -54,19 +54,31 @@ const World = (() => {
   const renderedBodies = new WeakMap();
   if (live) windows.catalog = { title: "书库管理" };
   const savedKey = "nf.mist-harbor.layout.4";
-  try {
-    const data = JSON.parse(localStorage.getItem(savedKey) || "{}");
-    fold = data.fold ?? true;
-    state.syncTime = data.syncTime ?? true;
-    state.showNodeNames = data.showNodeNames ?? true;
-    for (const k of Object.keys(windows))
-      Object.assign(windows[k], data.windows?.[k]);
-  } catch {}
+  let localKey = live ? null : savedKey;
+  function loadPreferences() {
+    let data = {};
+    try { data = JSON.parse((localKey && localStorage.getItem(localKey)) || "{}"); } catch {}
+    fold = data?.fold ?? true;
+    state.syncTime = data?.syncTime ?? true;
+    state.showNodeNames = data?.showNodeNames ?? true;
+    for (const [name, win] of Object.entries(windows)) {
+      win.status = data?.windows?.[name]?.status ?? (name === "ai" ? "open" : "close");
+      win.compact = data?.windows?.[name]?.compact;
+    }
+  }
+  loadPreferences();
   const save = () => {
     try {
-      localStorage.setItem(savedKey, JSON.stringify({ fold, windows, syncTime: state.syncTime, showNodeNames: state.showNodeNames }));
+      if (localKey) localStorage.setItem(localKey, JSON.stringify({ fold, windows, syncTime: state.syncTime, showNodeNames: state.showNodeNames }));
     } catch {}
   };
+  function bindWorkspace(identity) {
+    const next = identity ? savedKey + "." + identity : null;
+    if (localKey === next) return;
+    localKey = next;
+    loadPreferences();
+    Object.assign(state, { query: "", readMode: "events", readItem: 0, series: "", genre: "", order: "read" });
+  }
   const button = (label, attr, value, pressed) =>
     `<button ${attr}="${value}" ${pressed === undefined ? "" : 'aria-pressed="' + pressed + '"'}>${label}</button>`;
   const edition = () => live ? (d.snapshot.slice(0, 8) || scope?.world_ref.world_revision_id.slice(0, 8) || "未连接") : "042";
@@ -1219,6 +1231,86 @@ const World = (() => {
     q("#navfold").setAttribute("aria-expanded", !fold);
     q("#navfold").setAttribute("aria-label", fold ? "展开导航" : "收起导航");
   }
+  function captureWorkspace(panels, full) {
+    for (const [name, win] of Object.entries(windows)) {
+      const key = "win-" + name;
+      panels[key].state = full === key ? "fullscreen" : ({ open: "normal", hide: "hidden" })[win.status] ?? "closed";
+      if (name === "ai") panels[key].compact = win.compact ?? true;
+    }
+    const { world_ref: ref, world_access: access } = LiveAtlas.snapshot();
+    const entry = selectedEvent();
+    const selection = access.world && entry?.plane === "WORLD" && entry.source?.event_ref ? { event_ref: entry.source.event_ref }
+      : access.belief && entry?.plane === "BELIEF" ? { entry_id: entry.entryId, actor_id: entry.actorId } : null;
+    const node = access.world && d.nodes[page === "reader" && state.readMode === "nodes" ? state.readItem : state.node];
+    return {
+      display: { rail_folded: fold, sync_time: state.syncTime, node_names: state.showNodeNames },
+      timeline: { mode: state.mode, docked: Boolean(state.dock), start: Math.round(state.start),
+        span: Math.max(1, Math.round(state.width)), time_point: currentPoint("time"), graph_point: currentPoint("graph") },
+      reader_mode: state.readMode,
+      location: access.world || access.belief ?
+        { world_ref: ref, ...(selection ? { selection } : {}), ...(node?.entityId ? { entity_id: node.entityId } : {}) } : null,
+    };
+  }
+  async function restoreWorkspace(view, geometry, session, locationUnavailable) {
+    const alive = () => NovelHost.current() === session;
+    const read = await NovelHost.request("world.read");
+    if (!alive()) return false;
+    const { world_ref: current, world_access: cached } = LiveAtlas.snapshot();
+    const access = read.world_access;
+    const target = view.location?.world_ref;
+    const clear = locationUnavailable || cached.world !== access.world || cached.belief !== access.belief ||
+      cached.graph !== access.graph || cached.actorId !== access.actor_id;
+    if (clear || (target && current.world_revision_id !== target.world_revision_id)) {
+      if (!await connect(read, { keepRange: !clear, versionRef: target ?? (locationUnavailable ? undefined : current) }) || !alive()) return false;
+    }
+    const selection = view.location?.selection, entity = view.location?.entity_id;
+    const [detail, entityPage] = await Promise.all([
+      selection && LiveAtlas.atlasDetail("event", selection),
+      entity && LiveAtlas.atlasDetail("entity", { entity_id: entity }),
+    ]);
+    if (!alive() || (selection && !detail) || (entity && !entityPage)) return false;
+    const entry = detail && LiveAtlas.readingEntry(selection, detail);
+    const node = entityPage && d.nodes.find((item) => item.entityId === entity);
+    const panels = view.panels ?? {};
+    const previous = Panels.workspaceFull();
+    Panels.beginNavigation();
+    if (view.display) {
+      fold = view.display.rail_folded;
+      state.syncTime = view.display.sync_time;
+      state.showNodeNames = view.display.node_names;
+    }
+    if (view.timeline) {
+      const { mode, docked, start, span, time_point, graph_point } = view.timeline;
+      Object.assign(state, { mode, dock: Number(docked), start, width: span,
+        timePoint: time_point, graphPoint: state.syncTime ? time_point : graph_point });
+    }
+    if (view.location !== undefined) {
+      eventDetail = entry ? { entry, data: detail } : {};
+      entityDetail = node ? { id: node.id, data: entityPage } : {};
+      relationDetail = null;
+      Object.assign(state, { event: entry?.id ?? null, eventGroup: [], cognitionActor: "", query: "", actor: null,
+        subjectId: null, node: node?.id ?? null, expandedNode: null, detailKind: "node", readItem: node?.id ?? 0 });
+      if (node) enableNodeType(node);
+    }
+    if (view.reader_mode) state.readMode = view.reader_mode;
+    for (const [name, win] of Object.entries(windows)) {
+      const panel = panels["win-" + name];
+      if (!panel) continue;
+      win.status = ({ normal: "open", fullscreen: "open", hidden: "hide", closed: "close" })[panel.state];
+      if (name === "ai" && "compact" in panel) win.compact = panel.compact;
+    }
+    save();
+    const full = Object.keys(panels).find((key) => panels[key].state === "fullscreen") ?? (view.panels ? null : previous);
+    let next = full?.startsWith("work-") ? full.slice(5) : view.page ?? page;
+    if (["hidden", "closed"].includes(panels["work-" + next]?.state)) next = "world";
+    if (next !== page) window.history.pushState(null, "", "#" + next);
+    route();
+    if (panels.settings && ["normal", "fullscreen"].includes(panels.settings.state)) q("#desk-settings").hidden = false;
+    if (panels.windows) q("#wmenu").hidden = !["normal", "fullscreen"].includes(panels.windows.state);
+    geometry(view);
+    Panels.afterRender(full);
+    return true;
+  }
   function mount(p) {
     foldNav();
     const reset = q('[data-zoom="reset"]');
@@ -1612,5 +1704,5 @@ const World = (() => {
       }).catch((error) => { if (box.isConnected) box.textContent = error.message; }).finally(() => { b.disabled = false; });
     }
   });
-  return { screen, reader, library, mount, unmount, compare, connect, showComparison };
+  return { screen, reader, library, mount, unmount, compare, connect, showComparison, bindWorkspace, captureWorkspace, restoreWorkspace };
 })();

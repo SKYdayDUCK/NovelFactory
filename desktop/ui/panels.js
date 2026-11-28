@@ -41,6 +41,14 @@ const Panels = (() => {
       b.setAttribute("aria-label", "全屏覆盖");
       b.textContent = "⛶";
       head.append(b);
+      if (window.NovelHost && !el.matches('#dialog [data-surface], [data-surface="author-connection"]')) {
+        const save = document.createElement("button");
+        save.type = "button";
+        save.dataset.fullWorkspaceSave = "";
+        save.textContent = "保存工作台";
+        save.hidden = true;
+        head.insertBefore(save, b);
+      }
     }
     if (!el.querySelector(":scope > .size-edge"))
       for (const side of edges) {
@@ -127,6 +135,8 @@ const Panels = (() => {
     }
   }
   function mark(el, on) {
+    const save = el.querySelector("[data-full-workspace-save]");
+    if (save) save.hidden = !on;
     const b = el.querySelector("[data-maximize]");
     if (b) {
       b.setAttribute("aria-label", on ? "还原窗口" : "全屏覆盖");
@@ -461,6 +471,7 @@ const Panels = (() => {
     beginNavigation,
     openChild,
     placeFloating,
+    workspaceFull: () => active?.dataset.surface,
     isFull: (el) => el === active,
   };
 })();

@@ -11,6 +11,7 @@ from novel_factory.application.author_genres import AuthorGenres
 from novel_factory.application.author_import import AuthorImport
 from novel_factory.application.author_publication import AuthorPublication
 from novel_factory.application.author_replacements import AuthorReplacements
+from novel_factory.application.author_workspace import AuthorWorkspace
 from novel_factory.application.author_search import search_drafts
 from novel_factory.application.continuity_history import ContinuityHistory
 from novel_factory.application.import_extractions import ImportExtractions
@@ -568,6 +569,14 @@ class WorldDraftService:
 
     def bookmark_remove(self, **args):
         return AuthorBookmarks(self).remove(**args)
+
+    def workspace_read(self):
+        return AuthorWorkspace(self).read()
+
+    def workspace_save(self, **args):
+        require(_VALIDATORS["nf_world_draft_workspace_save"].is_valid(args),
+                "INVALID_ARGUMENT", "Invalid workspace layout")
+        return AuthorWorkspace(self).save(**args)
 
     def submit(
         self,

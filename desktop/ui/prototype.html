@@ -1298,6 +1298,9 @@
       route();
       if (window.NovelHost) {
         window.addEventListener("nf:ready", ({ detail }) => {
+          const identity = NovelHost.layoutKey();
+          Desk.bindWorkspace(identity);
+          World.bindWorkspace(identity);
           LivePages.reset();
           void World.connect(detail);
         });

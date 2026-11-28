@@ -407,6 +407,37 @@ _TOOLS["nf_scene_draft_bookmark_list"] = ("Read the caller's own bookmarked draf
     object_schema(optional=("limit", "after"), after=_UUID, limit={"type": "integer", "minimum": 1, "maximum": 50}))
 _TOOLS["nf_scene_draft_bookmark_remove"] = ("Remove a private bookmark while retaining the original scene revision.",
     object_schema(bookmark_id=_UUID))
+_workspace_panels = ("lens", "records", "settings", "windows", "win-detail", "win-history", "win-version", "win-ai",
+                     "win-catalog", "work-overview", "work-reader", "work-library", "work-manuscript", "work-queue")
+_pixel = {"type": "integer", "minimum": 0, "maximum": 65535}
+_extent = {**_pixel, "minimum": 1}
+_switch = {"type": "boolean"}
+_workspace_rect = object_schema(left=_pixel, top=_pixel, width=_extent, height=_extent,
+                                viewport_width=_extent, viewport_height=_extent, rail=_pixel, auto_size=_switch)
+_workspace_panel = object_schema(optional=("rect", "compact"), dock={"enum": ["default", "floating"]},
+    state={"enum": ["normal", "fullscreen", "hidden", "closed"]}, rect=_workspace_rect, compact=_switch)
+_workspace_location = object_schema(optional=("selection", "entity_id"), world_ref=_WORLD, entity_id=_UUID, selection={"oneOf": [
+    object_schema(event_ref=_EVENT), object_schema(entry_id=_UUID, actor_id=_UUID),
+]})
+_workspace_fields = dict(
+    panels={"type": "object", "propertyNames": {"enum": list(_workspace_panels)},
+            "additionalProperties": {"anyOf": [_workspace_panel, {"type": "null"}]}},
+    page={"enum": ["overview", "world", "reader", "library", "manuscript", "queue"]},
+    reader_mode={"enum": ["events", "nodes", "canon", "books"]},
+    display=object_schema(drag={"enum": ["direct", "alt"]}, rail_width={"type": "integer", "minimum": 160, "maximum": 390},
+                          rail_folded=_switch, records_expanded=_switch, filters_open=_switch,
+                          sync_time=_switch, node_names=_switch),
+    timeline=object_schema(mode={"enum": ["time", "graph"]}, docked=_switch,
+        start={"type": "integer", "minimum": -(2**53 - 1), "maximum": 2**53 - 1},
+        span={"type": "integer", "minimum": 1, "maximum": 1_000_000_000},
+        time_point=_inline_schema("StoryPoint", "2.0"), graph_point=_inline_schema("StoryPoint", "2.0")),
+    location={"anyOf": [_workspace_location, {"type": "null"}]},
+)
+_TOOLS["nf_world_draft_workspace_read"] = ("Read the caller's private workspace for this branch, with its authorized reading location.",
+    object_schema())
+_TOOLS["nf_world_draft_workspace_save"] = ("Patch the caller's private layout. Panels merge by name; null clears a panel override or the location. Use the epoch from workspace_read.",
+    object_schema(patch={**object_schema(optional=tuple(_workspace_fields), **_workspace_fields), "minProperties": 1},
+                  expected_epoch=_EPOCH))
 _channel_label = {**_draft_name, "pattern": r"\S"}
 _publication_date = {"type": "string", "format": "date-time", "maxLength": 40,
                      "pattern": r"(?:[zZ]|[+-]\d{2}:\d{2})$"}
@@ -497,6 +528,7 @@ AUTHOR_DRAFT_OPERATIONS = {
     "nf_scene_draft_structure_read": "structure_read",
     "nf_scene_draft_bookmark_save": "bookmark_save", "nf_scene_draft_bookmark_list": "bookmark_list",
     "nf_scene_draft_bookmark_remove": "bookmark_remove",
+    "nf_world_draft_workspace_read": "workspace_read", "nf_world_draft_workspace_save": "workspace_save",
     "nf_world_draft_publication_list": "publication_list", "nf_world_draft_publication_read": "publication_read",
     "nf_world_draft_publication_schedule": "publication_schedule", "nf_world_draft_publication_export": "publication_export",
     "nf_world_draft_publication_record": "publication_record",

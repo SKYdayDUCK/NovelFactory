@@ -464,8 +464,24 @@
     const result = await request(atlasOperations[kind], { world_ref: ref, ...args });
     if (ref !== worldRef) return null;
     if (kind !== "versions") assertRef(result.world_ref, ref);
-    if (kind === "entity" || kind === "neighbors") for (const subject of result.subjects ?? []) registerSubject(subject);
+    if (kind !== "versions") for (const subject of result.subjects ?? []) registerSubject(subject);
     return result;
+  }
+
+  function readingEntry(selection, detail) {
+    const { event, cognition } = detail;
+    if (selection.entry_id && cognition) {
+      return data.events.find((entry) => entry.plane === "BELIEF" && entry.entryId === selection.entry_id) ??
+        adaptEvent({ entry_id: cognition.entry_id, subject_ids: [cognition.actor_id], entry_kind: cognition.record_kind,
+          epistemic_mode: cognition.epistemic_mode, safe_summary: cognition.statement || "",
+          valid_time: { start: cognition.acquired_at }, evidence_refs: [], source: null }, "BELIEF", cognition.actor_id);
+    }
+    if (!event) return null;
+    const { occurrence_id, event_version_id } = event.event_ref;
+    return data.events.find((entry) => entry.plane === "WORLD" && entry.source?.event_ref?.occurrence_id === occurrence_id &&
+      entry.source.event_ref.event_version_id === event_version_id) ?? adaptEvent({ entry_id: occurrence_id,
+      subject_ids: event.participants, entry_kind: "EVENT", safe_summary: event.summary,
+      source_story_time: event.occurrence_time, evidence_refs: [], source: { event_ref: event.event_ref } }, "WORLD");
   }
 
   const invalidate = () => { loadSerial++; };
@@ -474,5 +490,5 @@
       predicates: linkTypes.map((type) => predicateCodes[type]), cursor });
   }
   window.LiveAtlas = { connect, load, findSubjects, refreshActivity, setActivity, snapshot, escape, invalidate,
-    relationEvent, relationEventRef, atlasDetail, temporalNeighbors, clearGraph, relationKind: (code) => slotOf(predicateCodes, code) };
+    relationEvent, relationEventRef, atlasDetail, readingEntry, temporalNeighbors, clearGraph, relationKind: (code) => slotOf(predicateCodes, code) };
 })();

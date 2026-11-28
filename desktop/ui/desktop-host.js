@@ -129,5 +129,11 @@
     }
   }
 
-  window.NovelHost = Object.freeze({ request, start, reconnect: () => connect(), current: () => current });
+  function layoutKey() {
+    if (!current?.editor_id) return null;
+    const { work_id, branch_id } = current.world_ref;
+    return JSON.stringify([new URL(address.server).origin, current.editor_id, work_id, branch_id]);
+  }
+
+  window.NovelHost = Object.freeze({ request, start, reconnect: () => connect(), current: () => current, layoutKey });
 })();

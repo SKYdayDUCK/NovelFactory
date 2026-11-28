@@ -18,6 +18,7 @@
 | 查阅某个实体的生效历史 | `nf_world_draft_atlas_entity` | `/world-draft/atlas_entity` |
 | 查阅固定世界版本内某个实体的已收录直接关系 | `nf_world_draft_atlas_neighbors` | `/world-draft/atlas_neighbors` |
 | 查阅正式发生、认知条目及其来源 | `nf_world_draft_atlas_event` | `/world-draft/atlas_event` |
+| 读取和保存本分支的私有工作台 | `nf_world_draft_workspace_read`、`nf_world_draft_workspace_save` | `/world-draft/workspace_read`、`/world-draft/workspace_save` |
 | 对照同一草稿的两份修订 | `nf_scene_draft_compare`、`nf_world_draft_compare` | `/scene-draft/compare`、`/world-draft/compare` |
 | 保存、列出、读取本人的私有章场恢复点 | `nf_scene_draft_checkpoint_save`、`nf_scene_draft_checkpoint_list`、`nf_scene_draft_checkpoint_read` | `/scene-draft/checkpoint_save`、`/scene-draft/checkpoint_list`、`/scene-draft/checkpoint_read` |
 | 按候选冻结世界检查规划 | `nf_world_draft_plan_preview` | `/world-draft/plan_preview` |
@@ -52,6 +53,14 @@ HTTP 路径统一从 `/api/v1/works/{work_id}/branches/{branch_id}` 开始，通
 为主创或外部审读 Agent 签发绑定时，可用 `scripts/provision_author.py --agent-label "AGY Neon High"` 配置活动窗口显示名。系统显示授权分支内实际发生的 MCP 调用和结果，模型在两次调用之间的工作没有系统访问记录。
 
 使用服务的命令行入口时，把浏览器访问的地址加入 `NF_ALLOWED_ORIGINS`，例如 `http://127.0.0.1:8000`。试演脚本自动配置试演端口的访问来源。
+
+## 恢复工作台
+
+从桌面的工作台设置保存或恢复布局。全屏面板的标题栏也可以直接保存。恢复时带回页面、导航栏、世界时点、面板停靠和正常尺寸。全屏后再还原可回到保存的尺寸和位置，换到另一个窗口尺寸时按可用空间调整。打开了普通阅读窗或全屏阅读窗时，可回到对应世界版本下选中的世界事件、角色认知或实体。
+
+MCP 的 `workspace_read` 返回 `epoch` 和 `state`。用这一代次调用 `workspace_save`，在 `patch` 里更新需要修改的顶层字段。`panels` 以面板名为键，每个值给出停靠方式、显示状态及可选的正常态矩形。面板值传 `null` 恢复默认，`location` 传 `null` 清除查阅位置。过期代次需要重新读取。默认停靠使用各面板的桌面位置，例如编辑抽屉在右侧，手动移出的面板使用 `floating`。
+
+保存只影响当前身份和作品分支。恢复时会重新检查世界版本及实体、事件或认知的查阅权限。旧位置不可访问时仍可恢复布局。稿件的精确修订与段落可通过独立的章场收藏入口查看。
 
 ## 写作顺序
 

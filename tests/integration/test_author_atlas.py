@@ -11,6 +11,7 @@ from novel_factory.domain.errors import DomainError
 from novel_factory.fixtures import (
     entity_value,
     fixture_definition,
+    load_fixture,
     point,
     run_command,
     seed_sword_history,
@@ -38,6 +39,54 @@ def _reader(kernel, owner, ref, planes, actor_id=None, *, graph=False):
 
 def _atlas(runtime, name, **arguments):
     return invoke_bound_tool(runtime, "nf_world_draft_atlas_" + name, arguments, transport="mcp")
+
+
+def test_workspace_round_trip_is_private_and_keeps_the_exact_atlas_anchor(kernel_env):
+    kernel = kernel_env["kernel"]
+    fixture = load_fixture(kernel)
+    seeded = seed_sword_history(kernel, fixture)
+    owner, head = fixture["principal"], seeded["world_ref"]
+    loan = seeded["loan"]["world_ref"]
+    author, token = _reader(kernel, owner, head, ["WORLD"])
+    other, _ = _reader(kernel, owner, head, ["WORLD"])
+    prefix = f"/api/v1/works/{head['work_id']}/branches/{head['branch_id']}/world-draft/workspace_"
+    headers = {"Authorization": "Bearer " + token}
+
+    def tool(runtime, action, **arguments):
+        return invoke_bound_tool(runtime, "nf_world_draft_workspace_" + action, arguments, transport="mcp")
+
+    normal = {"dock": "floating", "state": "normal", "rect": {"left": 145, "top": 80, "width": 680, "height": 520,
+              "viewport_width": 1280, "viewport_height": 800, "rail": 64, "auto_size": False}}
+    fullscreen = {**normal, "state": "fullscreen"}
+    location = {"world_ref": loan, "selection": {"event_ref": seeded["loan"]["receipt"]["accepted_event_refs"][0]}}
+    with TestClient(create_app(kernel)) as client:
+        assert tool(author, "read")["epoch"] == 0
+        patch = {"page": "reader", "panels": {"work-reader": fullscreen}, "location": location}
+        created = client.post(prefix + "save", json={"patch": patch, "expected_epoch": 0}, headers=headers)
+        assert created.status_code == 200, created.json()
+        assert created.json() == tool(author, "read") == tool(author, "save", patch=patch, expected_epoch=0)
+        assert created.json()["state"] == patch
+        assert tool(other, "read")["state"] == {}
+        with pytest.raises(DomainError, match="Read the current workspace"):
+            tool(author, "save", patch={"page": "world"}, expected_epoch=0)
+        with pytest.raises(DomainError, match="Only one workspace panel"):
+            tool(author, "save", patch={"panels": {"win-ai": fullscreen}}, expected_epoch=1)
+        with pytest.raises(DomainError) as caught:
+            tool(author, "save", patch={"location": {**location, "world_ref": {**loan, "branch_id": str(uuid4())}}},
+                 expected_epoch=1)
+        assert caught.value.code == "VIEW_DENIED"
+        updated = tool(author, "save", patch={"panels": {"work-reader": normal}}, expected_epoch=1)
+        assert updated["state"] == {**patch, "panels": {"work-reader": normal}}
+        assert client.post(prefix + "read", json={}, headers=headers).json() == updated
+
+    with kernel.db.uow() as repo:
+        repo.change("grants", {"grant_id": author.principal.grant_id}, {"planes": ["PLAN"], "epoch": 2})
+        pointer = repo.one("selections", {"work_id": head["work_id"], "selection_kind":
+                           f"AUTHOR_WORKSPACE_STATE:{head['branch_id']}:{author.principal.principal_id}"})
+    masked = tool(author, "read")
+    assert masked["location_unavailable"] and masked["state"] == {**updated["state"], "location": None}
+    with pytest.raises(DomainError):
+        kernel.get_artifact(other.principal, head["work_id"], pointer["artifact_ref"])
 
 
 def test_atlas_fixed_history_and_transport_parity(kernel_env, monkeypatch):
